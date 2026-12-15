@@ -42,7 +42,10 @@ html, body {
   background: radial-gradient(ellipse at 50% 40%, #0b1119 0%, #04060a 70%);
   overflow: hidden;
   overscroll-behavior: none;
-  touch-action: manipulation;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
   color: #e9e2d2;
   font-family: var(--body);
   font-weight: 500;
@@ -56,6 +59,9 @@ html, body {
   display: grid;
   place-items: center;
   padding: 0;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 #game {

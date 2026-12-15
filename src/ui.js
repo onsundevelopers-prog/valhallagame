@@ -6,6 +6,7 @@ import {
 } from './core.js';
 import { IMAGES, drawVignette } from './art.js';
 import { insightOf, totalStudyEntries } from './study.js';
+import { Input, keyLabel, REMAP_ACTIONS, DEFAULT_BINDINGS } from './input.js';
 
 const GOLD = '#d8bd86';
 const BONE = '#e9e2d2';
@@ -364,6 +365,10 @@ function axeIcon(ctx, x, y, filled) {
   ctx.restore();
 }
 
+function hasDashPill(game) {
+  return !!game.hasDash;
+}
+
 function diamond(ctx, x, y, r, fill, stroke = null) {
   ctx.beginPath();
   ctx.moveTo(x, y - r);
@@ -386,7 +391,12 @@ export function drawHUD(ctx, game, t) {
   const p = game.player;
   ctx.save();
 
-  // vitality plate
+  const uiS = clamp(Number(game.uiScale) || 1, 0.85, 1.3);
+  // vitality plate (top-left cluster scales around its corner)
+  ctx.save();
+  ctx.translate(18, 16);
+  ctx.scale(uiS, uiS);
+  ctx.translate(-18, -16);
   const plateW = Math.max(176, 44 + p.hpMax * 22);
   const plateH = 78;
   const pg = ctx.createLinearGradient(22, 18, 22 + plateW, 18 + plateH);
@@ -409,31 +419,49 @@ export function drawHUD(ctx, game, t) {
   const axeX = hx + 4 + p.meadMax * 18 + 12;
   for (let i = 0; i < (p.axeMax || 0); i++) axeIcon(ctx, axeX + i * 17, hy + 25, i < p.axes);
 
-  if (game.shards > 0) {
+  {
+    const hasShards = game.shards > 0;
     ctx.save();
     ctx.translate(30, 75);
-    diamond(ctx, 0, 0, 6, 'rgba(200,180,255,0.9)', 'rgba(255,255,255,0.55)');
+    diamond(ctx, 0, 0, 6, hasShards ? 'rgba(200,180,255,0.9)' : 'rgba(150,160,175,0.45)', hasShards ? 'rgba(255,255,255,0.55)' : 'rgba(200,210,220,0.25)');
     ctx.restore();
-    text(ctx, String(game.shards), 43, 80, { size: 13, color: 'rgba(224,218,236,0.86)', weight: '500' });
+    text(ctx, String(game.shards), 43, 80, {
+      size: 13, color: hasShards ? 'rgba(224,218,236,0.86)' : 'rgba(160,172,182,0.5)', weight: '500',
+    });
+  }
+  ctx.restore();
+
+  // ability pills — key names follow the player's bindings. Hidden while touch
+  // controls are on screen because the touch pad carries its own buttons.
+  if (!game.touchUi) {
+    ctx.save();
+    ctx.translate(24, H - 10);
+    ctx.scale(uiS, uiS);
+    ctx.translate(-24, -(H - 10));
+    const kl = (a) => keyLabel(Input.primaryCode(a));
+    const abil = [['STUDY', kl('study'), true], ['AXE', kl('throw'), true]];
+    if (hasDashPill(game)) abil.push(['DASH', kl('dash'), true]);
+    if (game.hasDoubleJump) abil.push(["WOLF'S LEAP", `${kl('jump')} x2`, true]);
+    if (game.hasNova) abil.push(['RUNE NOVA', game.player.novaCd > 0.05 ? `${Math.ceil(game.player.novaCd)}s` : kl('special'), true]);
+    let ay = H - 30;
+    for (const [name, key] of abil.reverse()) {
+      ctx.fillStyle = 'rgba(6,10,15,0.5)';
+      rrect(ctx, 24, ay - 14, 176, 21, 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(216,189,134,0.4)';
+      ctx.fillRect(24, ay - 14, 2, 21);
+      text(ctx, name, 34, ay + 1, { size: 10, color: 'rgba(200,224,236,0.72)', spacing: 1.6, display: true });
+      text(ctx, key, 190, ay + 1, { size: 10, align: 'right', color: 'rgba(200,212,220,0.44)', spacing: 1.2, display: true });
+      ay -= 25;
+    }
+    ctx.restore();
   }
 
-  // ability pills
-  const abil = [['STUDY', 'C', true], ['AXE', 'F', true]];
-  if (game.hasDash) abil.push(['DASH', 'SHIFT', true]);
-  if (game.hasDoubleJump) abil.push(["WOLF'S LEAP", 'JUMP x2', true]);
-  let ay = H - 30;
-  for (const [name, key] of abil.reverse()) {
-    ctx.fillStyle = 'rgba(6,10,15,0.5)';
-    rrect(ctx, 24, ay - 14, 176, 21, 2);
-    ctx.fill();
-    ctx.fillStyle = 'rgba(216,189,134,0.4)';
-    ctx.fillRect(24, ay - 14, 2, 21);
-    text(ctx, name, 34, ay + 1, { size: 10, color: 'rgba(200,224,236,0.72)', spacing: 1.6, display: true });
-    text(ctx, key, 190, ay + 1, { size: 10, align: 'right', color: 'rgba(200,212,220,0.44)', spacing: 1.2, display: true });
-    ay -= 25;
-  }
-
-  // oath objective
+  // oath objective (top-right cluster scales around its corner)
+  ctx.save();
+  ctx.translate(W - 26, 18);
+  ctx.scale(uiS, uiS);
+  ctx.translate(-(W - 26), -18);
   const obj = game.objective ? game.objective() : '';
   if (obj) {
     ctx.font = `500 15px ${BODY_FONT}`;
@@ -449,7 +477,8 @@ export function drawHUD(ctx, game, t) {
     ctx.fillStyle = 'rgba(216,189,134,0.5)';
     ctx.fillRect(W - 28, 22, 2, 44);
     diamond(ctx, W - 62, 34, 4.5, rgba(GOLD, 0.9), null);
-    text(ctx, 'OATH', W - 40, 33, { size: 10, align: 'right', color: 'rgba(216,189,134,0.75)', spacing: 3, display: true });
+    const diffTag = game.difficulty ? `  ·  ${String(game.difficulty).toUpperCase()}` : '';
+    text(ctx, 'OATH' + diffTag, W - 40, 33, { size: 10, align: 'right', color: 'rgba(216,189,134,0.75)', spacing: 3, display: true });
     const rows = wrapText(ctx, obj, 320, 15);
     rows.slice(0, 2).forEach((row, i) => {
       text(ctx, row, W - 40, 54 + i * 18, {
@@ -457,11 +486,16 @@ export function drawHUD(ctx, game, t) {
       });
     });
   }
+  ctx.restore();
 
   // boss bar
+  ctx.save();
+  ctx.translate(W / 2, H - 10);
+  ctx.scale(uiS, uiS);
+  ctx.translate(-W / 2, -(H - 10));
   if (game.bossFight && !game.bossFight.dead && game.bossFight.state !== 'dormant') {
     const b = game.bossFight;
-    const w = 450;
+    const w = game.touchUi ? 360 : 450;
     const x = W / 2 - w / 2;
     const y = H - 64;
     ctx.fillStyle = 'rgba(5,8,12,0.78)';
@@ -493,6 +527,7 @@ export function drawHUD(ctx, game, t) {
     ctx.lineWidth = 1;
     ctx.strokeRect(x + 0.5, y + 9.5, w - 1, 7);
   }
+  ctx.restore();
   ctx.restore();
 }
 
@@ -717,31 +752,33 @@ export function drawDialogue(ctx, game, t) {
   ctx.restore();
 }
 
-export const PAUSE_ITEMS = ['RESUME', 'STUDY', 'MAP', 'CONTROLS', 'SETTINGS', 'ABANDON RUN'];
+export const PAUSE_ITEMS = ['RESUME', 'STUDY', 'MAP', 'SHOP', 'CONTROLS', 'SETTINGS', 'ABANDON RUN'];
+export const PAUSE_GEOM = { w: 444, h: 474, firstItemY: 112, step: 38 };
 
 export function drawPause(ctx, game, sel, t, muted) {
   ctx.save();
   ctx.fillStyle = 'rgba(3,5,8,0.76)';
   ctx.fillRect(0, 0, W, H);
-  const w = 430;
-  const h = 436;
+  const w = PAUSE_GEOM.w;
+  const h = PAUSE_GEOM.h;
   const x = W / 2 - w / 2;
   const y = H / 2 - h / 2;
   panel(ctx, x, y, w, h);
-  text(ctx, 'THE OATH WAITS', W / 2, y + 48, { size: 23, align: 'center', color: '#f0e8d8', spacing: 4.4, display: true, weight: '500' });
-  text(ctx, game.room ? game.room.name : '', W / 2, y + 68, { size: 13, align: 'center', color: rgba(GOLD, 0.6), italic: true });
-  ornament(ctx, W / 2, y + 84, 190);
+  text(ctx, 'THE OATH WAITS', W / 2, y + 44, { size: 23, align: 'center', color: '#f0e8d8', spacing: 4.4, display: true, weight: '500' });
+  text(ctx, game.room ? game.room.name : '', W / 2, y + 64, { size: 13, align: 'center', color: rgba(GOLD, 0.6), italic: true });
+  ornament(ctx, W / 2, y + 79, 190);
   PAUSE_ITEMS.forEach((label, i) => {
     let l = label;
     if (label === 'STUDY') l = `STUDY   ${insightOf(game.study)}/${totalStudyEntries()}`;
+    if (label === 'SHOP') l = `SHOP   ${game.shards} shards`;
     if (label === 'SETTINGS' && muted) l = 'SETTINGS   (MUTED)';
-    drawButton(ctx, l, W / 2, y + 123 + i * 40, sel === i, t, true, 300);
+    drawButton(ctx, l, W / 2, y + PAUSE_GEOM.firstItemY + i * PAUSE_GEOM.step, sel === i, t, true, 310);
   });
   const done = game.study.studiedLore.length + game.study.studiedBeasts.length;
-  text(ctx, `falls ${game.deaths}   ·   shards ${game.shards}   ·   insight ${done}`, W / 2, y + h - 34, {
+  text(ctx, `falls ${game.deaths}   ·   shards ${game.shards}   ·   insight ${done}`, W / 2, y + h - 38, {
     size: 11, align: 'center', color: 'rgba(200,208,216,0.44)', spacing: 1.2,
   });
-  text(ctx, '↑ ↓ choose    ENTER confirm    ESC resume', W / 2, y + h - 16, {
+  text(ctx, '↑ ↓ choose    ENTER confirm    ESC resume', W / 2, y + h - 18, {
     size: 9, align: 'center', color: 'rgba(200,208,216,0.32)', spacing: 1.6,
   });
   ctx.restore();
@@ -759,130 +796,351 @@ export function drawControls(ctx, t) {
   text(ctx, 'THE OATH-KEEPER', W / 2, y + 44, { size: 24, align: 'center', color: '#f0e8d8', spacing: 4.6, display: true, weight: '500' });
   ornament(ctx, W / 2, y + 61, 250);
   const rows = [
-    ['A  D   /   ARROWS', 'Walk. Tap twice in one direction to sprint.'],
+    ['A  D   /   ARROWS', 'Walk left and right. The stick also gives fine control.'],
     ['SPACE  /  Z', "Jump. Press again in the air for Wolf's Leap."],
+    ['SHIFT  /  K', 'Rune dash. Pass through danger unharmed.'],
+    ['CTRL  /  G  (hold)', 'Sprint. On touch, push the stick to the rim or hold RUN.'],
     ['J  /  X', 'Strike. Chain three blows for a heavy spin.'],
     ['F  /  Q', 'Throw a hand axe. It returns; two may be carried.'],
-    ['SHIFT  /  K', 'Rune dash. Pass through danger unharmed.'],
+    ['R', 'Rune Nova: a ring of rune-fire, once bought at the Shop.'],
     ['L  /  V', 'Drink mead. Mend wounds; the Study can strengthen it.'],
     ['E', 'Rest at shrines, read rune stones, speak with travellers.'],
     ['C  /  U', 'Open the Study: lore, beasts, and oath boons.'],
     ['TAB  /  M', 'Map of the fractured realms.'],
-    ['ESC  /  P', 'Pause: Study, Settings, Map and more.'],
+    ['ESC  /  P', 'Pause: Study, Shop, Settings, Map and more.'],
   ];
   rows.forEach(([k, d], i) => {
-    const yy = y + 100 + i * 31;
+    const yy = y + 96 + i * 27;
     if (i % 2 === 0) {
       ctx.fillStyle = 'rgba(216,189,134,0.035)';
-      ctx.fillRect(x + 40, yy - 19, w - 80, 28);
+      ctx.fillRect(x + 40, yy - 17, w - 80, 24);
     }
-    text(ctx, k, x + 62, yy, { size: 12, color: GOLD, spacing: 1.4, display: true });
-    text(ctx, d, x + 268, yy, { size: 16, color: 'rgba(232,226,214,0.88)' });
+    text(ctx, k, x + 62, yy, { size: 11, color: GOLD, spacing: 1.4, display: true });
+    text(ctx, d, x + 252, yy, { size: 15, color: 'rgba(232,226,214,0.88)' });
   });
-  text(ctx, 'Gamepad: stick / D-pad move · A jump · X strike · B dash · Y interact · LB throw · Start pause.', W / 2, y + h - 38, {
-    size: 11, align: 'center', color: 'rgba(200,208,216,0.44)',
+  text(ctx, 'Gamepad: stick / D-pad move · A jump · X strike · B dash · Y interact · LB throw · RB Nova · LT/RT sprint · Start pause.', W / 2, y + h - 40, {
+    size: 10, align: 'center', color: 'rgba(200,208,216,0.44)',
   });
-  text(ctx, 'ENTER  /  ESC  /  E   return', W / 2, y + h - 17, { size: 9, align: 'center', color: 'rgba(200,208,216,0.36)', spacing: 1.8 });
+  text(ctx, 'Touch: drag the left stick to move · STRIKE · JUMP · DASH · AXE · MEAD · NOVA · USE · RUN. Rebind keys in Settings.', W / 2, y + h - 26, {
+    size: 10, align: 'center', color: 'rgba(200,208,216,0.4)',
+  });
+  text(ctx, 'ENTER  /  ESC  /  E   return', W / 2, y + h - 10, { size: 9, align: 'center', color: 'rgba(200,208,216,0.36)', spacing: 1.8 });
   ctx.restore();
 }
 
+export const SETTINGS_TABS = ['GAME', 'AUDIO', 'ACCESS', 'CONTROLS'];
+export const SETTINGS_GEOM = { w: 704, h: 516, tabsY: 86, tabsW: 132, tabsH: 26, tabsGap: 8, rowsY: 146, rowStep: 38 };
 export const SETTING_ROWS = [
-  { key: 'music', label: 'MUSIC', type: 'slider' },
-  { key: 'ambience', label: 'AMBIENCE', type: 'slider' },
-  { key: 'sfx', label: 'EFFECTS', type: 'slider' },
-  { key: 'shake', label: 'SCREEN SHAKE', type: 'slider' },
-  { key: 'renderScale', label: 'RENDER SCALE', type: 'choice', options: ['auto', 'high', '4k'], labels: ['AUTO', 'HIGH', '4K'] },
-  { key: 'muted', label: 'MASTER MUTE', type: 'toggle' },
+  { key: 'difficulty', label: 'DIFFICULTY', type: 'choice', options: ['story', 'normal', 'hard'], labels: ['STORY', 'NORMAL', 'HARD'], tab: 0 },
+  { key: 'renderScale', label: 'RENDER SCALE', type: 'choice', options: ['auto', 'high', '4k'], labels: ['AUTO', 'HIGH', '4K'], tab: 0 },
+  { key: 'uiScale', label: 'INTERFACE SIZE', type: 'choice', options: [0.85, 1, 1.15, 1.3], labels: ['85%', '100%', '115%', '130%'], tab: 0 },
+  { key: 'music', label: 'MUSIC', type: 'slider', tab: 1 },
+  { key: 'ambience', label: 'AMBIENCE', type: 'slider', tab: 1 },
+  { key: 'sfx', label: 'EFFECTS', type: 'slider', tab: 1 },
+  { key: 'muted', label: 'MASTER MUTE', type: 'toggle', tab: 1 },
+  { key: 'reduceMotion', label: 'REDUCED MOTION', type: 'toggle', tab: 2 },
+  { key: 'reduceFlashing', label: 'REDUCE FLASHING', type: 'toggle', tab: 2 },
+  { key: 'shake', label: 'SCREEN SHAKE', type: 'toggle', tab: 2 },
+  { key: 'touchMode', label: 'TOUCH CONTROLS', type: 'choice', options: ['auto', 'on', 'off'], labels: ['AUTO', 'ON', 'OFF'], tab: 3 },
+  { key: 'touchSize', label: 'TOUCH SIZE', type: 'range', min: 0.85, max: 1.25, step: 0.05, tab: 3 },
+  { key: 'touchOpacity', label: 'TOUCH OPACITY', type: 'slider', tab: 3 },
+  { key: 'touchLayout', label: 'TOUCH LAYOUT', type: 'choice', options: ['standard', 'lefty', 'custom'], labels: ['RIGHT', 'LEFT', 'CUSTOM'], tab: 3 },
+  { key: 'editTouch', label: 'MOVE TOUCH BUTTONS', type: 'action', action: 'touchLayout', actionLabel: 'EDIT LAYOUT', tab: 3 },
+  { key: 'keyLayout', label: 'KEYBOARD LAYOUT', type: 'choice', options: ['physical', 'character'], labels: ['PHYSICAL', 'LETTERS'], tab: 3 },
+  { key: 'rebind', label: 'REBIND KEYS', type: 'action', action: 'rebind', actionLabel: 'OPEN', tab: 3 },
+  { key: 'resetBindings', label: 'RESET KEY BINDINGS', type: 'action', action: 'resetBindings', actionLabel: 'RESET', tab: 3 },
 ];
 
-export function drawSettings(ctx, t, sel, settings, qualityInfo = '') {
+export function settingsRowsForTab(tab) {
+  return SETTING_ROWS.map((row, index) => ({ row, index })).filter((e) => e.row.tab === tab);
+}
+
+function tabRect(i) {
+  const n = SETTINGS_TABS.length;
+  const total = n * SETTINGS_GEOM.tabsW + (n - 1) * SETTINGS_GEOM.tabsGap;
+  const x0 = W / 2 - total / 2;
+  const y0 = H / 2 - SETTINGS_GEOM.h / 2;
+  return { x: x0 + i * (SETTINGS_GEOM.tabsW + SETTINGS_GEOM.tabsGap), y: y0 + SETTINGS_GEOM.tabsY, w: SETTINGS_GEOM.tabsW, h: SETTINGS_GEOM.tabsH };
+}
+
+function choiceWidth(n) {
+  return n <= 1 ? 140 : n === 2 ? 112 : n === 3 ? 94 : 84;
+}
+
+// Pointer hit test for the settings panel. Returns tab / row data.
+export function settingsHit(px, py, tab) {
+  for (let i = 0; i < SETTINGS_TABS.length; i++) {
+    const r = tabRect(i);
+    if (px >= r.x - 2 && px <= r.x + r.w + 2 && py >= r.y - 6 && py <= r.y + r.h + 4) return { kind: 'tab', tab: i };
+  }
+  const x0 = W / 2 - SETTINGS_GEOM.w / 2;
+  const y0 = H / 2 - SETTINGS_GEOM.h / 2;
+  const rows = settingsRowsForTab(tab);
+  for (let i = 0; i < rows.length; i++) {
+    const yy = y0 + SETTINGS_GEOM.rowsY + i * SETTINGS_GEOM.rowStep;
+    if (py < yy - 17 || py > yy + 19) continue;
+    const entry = rows[i];
+    const row = entry.row;
+    const bx = x0 + 302;
+    const bw = 252;
+    if (row.type === 'slider' || row.type === 'range') {
+      if (px >= bx - 14 && px <= bx + bw + 14) return { kind: 'row', local: i, index: entry.index, row, slider: clamp((px - bx) / bw, 0, 1) };
+      return { kind: 'row', local: i, index: entry.index, row };
+    }
+    if (row.type === 'choice') {
+      const n = row.options.length;
+      const wopt = choiceWidth(n);
+      for (let j = 0; j < n; j++) {
+        const ox = bx + j * (wopt + 6);
+        if (px >= ox - 2 && px <= ox + wopt + 2) return { kind: 'row', local: i, index: entry.index, row, option: j };
+      }
+      return { kind: 'row', local: i, index: entry.index, row };
+    }
+    return { kind: 'row', local: i, index: entry.index, row };
+  }
+  return null;
+}
+
+export function drawSettings(ctx, t, sel, settings, qualityInfo = '', tab = 0) {
+  tab = clamp(tab | 0, 0, SETTINGS_TABS.length - 1);
+  const rows = settingsRowsForTab(tab);
+  sel = clamp(sel | 0, 0, Math.max(0, rows.length - 1));
   ctx.save();
   ctx.fillStyle = 'rgba(3,5,8,0.84)';
   ctx.fillRect(0, 0, W, H);
-  const w = 660;
-  const h = 446;
+  const w = SETTINGS_GEOM.w;
+  const h = SETTINGS_GEOM.h;
   const x = W / 2 - w / 2;
   const y = H / 2 - h / 2;
   panel(ctx, x, y, w, h);
-  text(ctx, 'SETTINGS', W / 2, y + 44, { size: 24, align: 'center', color: '#f0e8d8', spacing: 5, display: true, weight: '500' });
-  text(ctx, 'Sound, impact and the canvas itself', W / 2, y + 64, { size: 13, align: 'center', color: rgba(GOLD, 0.62), italic: true });
-  ornament(ctx, W / 2, y + 80, 220);
-  SETTING_ROWS.forEach((row, i) => {
-    const yy = y + 118 + i * 48;
+  text(ctx, 'SETTINGS', W / 2, y + 42, { size: 23, align: 'center', color: '#f0e8d8', spacing: 5, display: true, weight: '500' });
+  text(ctx, SETTINGS_TABS[tab] + '  —  changes apply at once and are saved', W / 2, y + 62, { size: 12, align: 'center', color: rgba(GOLD, 0.62), italic: true });
+  ornament(ctx, W / 2, y + 74, 220);
+  SETTINGS_TABS.forEach((label, i) => {
+    const r = tabRect(i);
+    const active = i === tab;
+    ctx.fillStyle = active ? rgba(GOLD, 0.18) : 'rgba(14,21,29,0.72)';
+    rrect(ctx, r.x, r.y, r.w, r.h, 3);
+    ctx.fill();
+    ctx.strokeStyle = active ? rgba(GOLD, 0.72) : 'rgba(150,165,175,0.22)';
+    ctx.lineWidth = 1;
+    rrect(ctx, r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1, 3);
+    ctx.stroke();
+    text(ctx, label, r.x + r.w / 2, r.y + 17, {
+      size: 10, align: 'center', color: active ? BONE : 'rgba(168,180,188,0.62)', spacing: 1.7, display: true,
+      weight: active ? '600' : '500',
+    });
+  });
+  rows.forEach((entry, i) => {
+    const row = entry.row;
+    const yy = y + SETTINGS_GEOM.rowsY + i * SETTINGS_GEOM.rowStep;
     const active = i === sel;
     if (active) {
       ctx.fillStyle = 'rgba(216,189,134,0.08)';
-      ctx.fillRect(x + 40, yy - 15, w - 80, 36);
+      ctx.fillRect(x + 36, yy - 15, w - 72, 34);
       ctx.fillStyle = rgba(GOLD, 0.8);
-      ctx.fillRect(x + 40, yy - 15, 2, 36);
+      ctx.fillRect(x + 36, yy - 15, 2, 34);
     }
-    text(ctx, row.label, x + 68, yy + 7, {
-      size: 13, color: active ? BONE : 'rgba(190,200,206,0.72)', spacing: 2.2, display: true, weight: active ? '600' : '500',
+    text(ctx, row.label, x + 64, yy + 5, {
+      size: 12, color: active ? BONE : 'rgba(190,200,206,0.72)', spacing: 2, display: true, weight: active ? '600' : '500',
     });
-    const bx = x + 284;
-    const bw = 268;
-    if (row.type === 'slider') {
-      const val = clamp(settings[row.key] ?? 0.5, 0, 1);
+    const bx = x + 302;
+    const bw = 252;
+    if (row.type === 'slider' || row.type === 'range') {
+      const min = row.type === 'range' ? row.min : 0;
+      const max = row.type === 'range' ? row.max : 1;
+      const raw = settings[row.key] ?? (min + max) / 2;
+      const val = clamp(Number.isFinite(raw) ? raw : (min + max) / 2, min, max);
+      const frac = (val - min) / (max - min);
       ctx.fillStyle = 'rgba(20,28,36,0.95)';
-      ctx.fillRect(bx, yy - 1, bw, 5);
+      ctx.fillRect(bx, yy - 2, bw, 5);
       const g = ctx.createLinearGradient(bx, 0, bx + bw, 0);
       g.addColorStop(0, '#6b8fa8');
       g.addColorStop(1, GOLD);
       ctx.fillStyle = g;
-      ctx.fillRect(bx, yy - 1, bw * val, 5);
+      ctx.fillRect(bx, yy - 2, bw * frac, 5);
       ctx.fillStyle = active ? '#fff1cc' : 'rgba(216,189,134,0.8)';
-      diamond(ctx, bx + bw * val, yy + 1.5, 6, ctx.fillStyle);
-      text(ctx, `${Math.round(val * 100)}%`, x + w - 54, yy + 7, {
-        size: 13, align: 'right', color: active ? BONE : 'rgba(190,200,206,0.62)', weight: '500',
+      diamond(ctx, bx + bw * frac, yy + 0.5, 6, ctx.fillStyle);
+      text(ctx, `${Math.round(val * 100)}%`, x + w - 42, yy + 5, {
+        size: 12, align: 'right', color: active ? BONE : 'rgba(190,200,206,0.62)', weight: '500',
       });
     } else if (row.type === 'choice') {
+      const n = row.options.length;
+      const wopt = choiceWidth(n);
       const idx = Math.max(0, row.options.indexOf(settings[row.key]));
       row.options.forEach((opt, j) => {
-        const ox = bx + j * 92;
+        const ox = bx + j * (wopt + 6);
         const on = j === idx;
         ctx.fillStyle = on ? rgba(GOLD, 0.16) : 'rgba(16,24,32,0.7)';
-        ctx.fillRect(ox, yy - 12, 80, 26);
+        rrect(ctx, ox, yy - 12, wopt, 25, 2);
+        ctx.fill();
         ctx.strokeStyle = on ? rgba(GOLD, 0.7) : 'rgba(150,165,175,0.22)';
         ctx.lineWidth = 1;
-        ctx.strokeRect(ox + 0.5, yy - 11.5, 79, 25);
-        text(ctx, row.labels[j], ox + 40, yy + 5, {
-          size: 11, align: 'center', color: on ? BONE : 'rgba(160,172,180,0.56)', spacing: 1.6, display: true,
+        ctx.strokeRect(ox + 0.5, yy - 11.5, wopt - 1, 24);
+        const lab = row.labels ? row.labels[j] : String(opt).toUpperCase();
+        text(ctx, lab, ox + wopt / 2, yy + 4, {
+          size: 10, align: 'center', color: on ? BONE : 'rgba(160,172,180,0.56)', spacing: 1.3, display: true,
         });
+      });
+    } else if (row.type === 'action') {
+      const aw = 152;
+      ctx.fillStyle = rgba(GOLD, active ? 0.14 : 0.06);
+      rrect(ctx, bx, yy - 12, aw, 25, 2);
+      ctx.fill();
+      ctx.strokeStyle = rgba(GOLD, active ? 0.66 : 0.3);
+      ctx.lineWidth = 1;
+      ctx.strokeRect(bx + 0.5, yy - 11.5, aw - 1, 24);
+      text(ctx, row.actionLabel || 'OPEN', bx + aw / 2, yy + 4, {
+        size: 10, align: 'center', color: active ? BONE : 'rgba(206,196,174,0.66)', spacing: 1.5, display: true,
       });
     } else {
       const on = !!settings[row.key];
       ctx.fillStyle = on ? rgba(GOLD, 0.18) : 'rgba(16,24,32,0.7)';
-      ctx.fillRect(bx, yy - 12, 92, 26);
+      rrect(ctx, bx, yy - 12, 92, 25, 2);
+      ctx.fill();
       ctx.strokeStyle = on ? rgba(GOLD, 0.7) : 'rgba(150,165,175,0.25)';
       ctx.lineWidth = 1;
-      ctx.strokeRect(bx + 0.5, yy - 11.5, 91, 25);
-      text(ctx, on ? 'ON' : 'OFF', bx + 46, yy + 5, {
-        size: 11, align: 'center', color: on ? BONE : 'rgba(160,172,180,0.6)', spacing: 1.8, display: true,
+      ctx.strokeRect(bx + 0.5, yy - 11.5, 91, 24);
+      text(ctx, on ? 'ON' : 'OFF', bx + 46, yy + 4, {
+        size: 10, align: 'center', color: on ? BONE : 'rgba(160,172,180,0.6)', spacing: 1.8, display: true,
       });
     }
   });
-  if (qualityInfo) {
-    text(ctx, qualityInfo, W / 2, y + h - 46, { size: 11, align: 'center', color: 'rgba(170,200,214,0.52)', spacing: 0.8 });
+  // small explanations for the active row
+  const activeRow = rows[sel]?.row;
+  const notes = {
+    difficulty: 'Story: gentler foes. Normal: the intended oath. Hard: harder blows, faster foes, shorter tells.',
+    renderScale: 'Auto adapts to keep the frame smooth. High and 4K sharpen the canvas.',
+    uiScale: 'Scales the HUD, boss bar, prompts and banners. World view stays the same.',
+    reduceMotion: 'Calmer camera, fewer particles, no screen shake, no hitstop.',
+    reduceFlashing: 'Dims screen flashes and the low-health pulse.',
+    shake: 'Camera kick on heavy blows. Turn off to remove all shake.',
+    touchMode: 'Auto shows touch controls on touch screens. On always shows them. Off hides them.',
+    touchSize: 'Size of the joystick and action buttons.',
+    touchOpacity: 'Transparency of the touch controls.',
+    touchLayout: 'Right-handed, left-handed, or your own dragged layout.',
+    editTouch: 'Drag the joystick and buttons where your thumbs rest best.',
+    keyLayout: 'Letters follows printed keys on AZERTY, QWERTZ and other layouts.',
+    rebind: 'Pick an action, then press its new key.',
+    resetBindings: 'Returns every key to the default.',
+  };
+  if (activeRow && notes[activeRow.key]) {
+    text(ctx, notes[activeRow.key], W / 2, y + h - 68, { size: 12, align: 'center', color: 'rgba(200,210,218,0.62)', italic: true });
   }
-  text(ctx, '↑ ↓  choose     A  D  adjust     ENTER  confirm     ESC  return', W / 2, y + h - 22, {
-    size: 10, align: 'center', color: 'rgba(200,208,216,0.44)', spacing: 1.6,
+  if (qualityInfo) {
+    text(ctx, qualityInfo, W / 2, y + h - 48, { size: 10, align: 'center', color: 'rgba(170,200,214,0.52)', spacing: 0.8 });
+  }
+  text(ctx, '↑ ↓  choose     ← →  adjust     ENTER  change     Q / TAB  tabs     ESC  return', W / 2, y + h - 22, {
+    size: 10, align: 'center', color: 'rgba(200,208,216,0.44)', spacing: 1.3,
+  });
+  ctx.restore();
+}
+
+// ---------------------------------------------------------------- rebind keys
+
+const REBIND_GEOM = { w: 684, h: 510, cols: [32, 350], colW: 302, rowsY: 112, rowStep: 42, half: 8 };
+
+function rebindRowRect(i) {
+  const x0 = W / 2 - REBIND_GEOM.w / 2;
+  const y0 = H / 2 - REBIND_GEOM.h / 2;
+  const col = i < REBIND_GEOM.half ? 0 : 1;
+  const row = i < REBIND_GEOM.half ? i : i - REBIND_GEOM.half;
+  return { x: x0 + REBIND_GEOM.cols[col], y: y0 + REBIND_GEOM.rowsY + row * REBIND_GEOM.rowStep, w: REBIND_GEOM.colW, h: REBIND_GEOM.rowStep - 4 };
+}
+
+export function rebindHit(px, py) {
+  const x0 = W / 2 - REBIND_GEOM.w / 2;
+  const y0 = H / 2 - REBIND_GEOM.h / 2;
+  for (let i = 0; i < REMAP_ACTIONS.length; i++) {
+    const r = rebindRowRect(i);
+    if (px >= r.x && px <= r.x + r.w && py >= r.y && py <= r.y + r.h) return { kind: 'row', index: i };
+  }
+  const by = y0 + REBIND_GEOM.h - 52;
+  if (py >= by && py <= by + 30) {
+    if (px >= W / 2 - 164 && px <= W / 2 - 20) return { kind: 'rebind' };
+    if (px >= W / 2 + 20 && px <= W / 2 + 164) return { kind: 'back' };
+  }
+  return null;
+}
+
+export function drawRebind(ctx, t, sel, capturing, message) {
+  ctx.save();
+  ctx.fillStyle = 'rgba(3,5,8,0.88)';
+  ctx.fillRect(0, 0, W, H);
+  const w = REBIND_GEOM.w;
+  const h = REBIND_GEOM.h;
+  const x = W / 2 - w / 2;
+  const y = H / 2 - h / 2;
+  panel(ctx, x, y, w, h);
+  text(ctx, 'REBIND KEYS', W / 2, y + 42, { size: 23, align: 'center', color: '#f0e8d8', spacing: 5, display: true, weight: '500' });
+  text(ctx, capturing ? 'Press the new key now…  ESC cancels' : 'Pick an action, then press its new key', W / 2, y + 63, {
+    size: 13, align: 'center', color: capturing ? '#ffe3a8' : rgba(GOLD, 0.64), italic: true,
+  });
+  ornament(ctx, W / 2, y + 77, 220);
+  const x0 = x;
+  const y0 = y;
+  void x0; void y0;
+  REMAP_ACTIONS.forEach(([action, label], i) => {
+    const r = rebindRowRect(i);
+    const active = i === sel;
+    if (active) {
+      ctx.fillStyle = rgba(GOLD, capturing ? 0.16 + 0.05 * Math.sin(t * 6) : 0.1);
+      rrect(ctx, r.x, r.y, r.w, r.h, 2);
+      ctx.fill();
+      ctx.fillStyle = rgba(GOLD, 0.85);
+      ctx.fillRect(r.x, r.y, 2, r.h);
+    }
+    text(ctx, label, r.x + 14, r.y + 24, {
+      size: 12, color: active ? BONE : 'rgba(200,206,212,0.76)', spacing: 0.8,
+    });
+    const custom = DEFAULT_BINDINGS[action] ? Input.primaryCode(action) : null;
+    const shown = custom && Input.customBindings[action] ? keyLabel(custom) : keyLabel(custom || DEFAULT_BINDINGS[action]?.[0]);
+    const kw = 104;
+    const kx = r.x + r.w - kw - 8;
+    ctx.fillStyle = active ? rgba(GOLD, 0.2) : 'rgba(16,24,32,0.75)';
+    rrect(ctx, kx, r.y + 6, kw, r.h - 12, 2);
+    ctx.fill();
+    ctx.strokeStyle = active ? rgba(GOLD, 0.75) : 'rgba(150,165,175,0.25)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(kx + 0.5, r.y + 6.5, kw - 1, r.h - 13);
+    text(ctx, shown, kx + kw / 2, r.y + 22, {
+      size: 10, align: 'center', color: active ? '#fff1cc' : 'rgba(206,212,216,0.7)', spacing: 1.2, display: true,
+    });
+  });
+  if (message) {
+    text(ctx, message, W / 2, y + h - 72, { size: 12, align: 'center', color: 'rgba(190,230,240,0.78)', italic: true });
+  }
+  const by = y + h - 52;
+  for (const [bx, label, hot] of [[W / 2 - 92, capturing ? 'PRESS A KEY…' : 'REBIND', true], [W / 2 + 92, 'DONE', false]]) {
+    ctx.fillStyle = hot ? rgba(GOLD, 0.2) : 'rgba(16,24,32,0.8)';
+    rrect(ctx, bx - 72, by, 144, 28, 3);
+    ctx.fill();
+    ctx.strokeStyle = rgba(GOLD, hot ? 0.7 : 0.32);
+    ctx.lineWidth = 1;
+    ctx.strokeRect(bx - 71.5, by + 0.5, 143, 27);
+    text(ctx, label, bx, by + 18, { size: 10, align: 'center', color: BONE, spacing: 1.5, display: true });
+  }
+  text(ctx, 'ENTER  rebind selected     ESC / BACKSPACE  return     keys are saved at once', W / 2, y + h - 12, {
+    size: 10, align: 'center', color: 'rgba(200,208,216,0.42)', spacing: 1.3,
   });
   ctx.restore();
 }
 
 const MAP_LAYOUT = {
-  strand: [0, 2], pass: [1, 2], barrow: [2, 1], fen: [2, 3], hall: [3, 3], stair: [4, 2], root: [5, 1],
+  strand: [0, 2], pass: [1, 2], barrow: [2, 1], fen: [2, 3], grotto: [3, 3],
+  vault: [3, 1], hall: [4, 3], forge: [5, 3], stair: [6, 2], root: [7, 1],
 };
 const MAP_LINKS = [
-  ['strand', 'pass'], ['pass', 'barrow'], ['pass', 'fen'], ['fen', 'hall'], ['hall', 'stair'], ['stair', 'root'],
+  ['strand', 'pass'], ['pass', 'barrow'], ['pass', 'fen'], ['fen', 'grotto'], ['grotto', 'vault'],
+  ['grotto', 'hall'], ['hall', 'forge'], ['forge', 'stair'], ['stair', 'root'],
 ];
-const ROOM_BOSS = { hall: 'cairn', root: 'hrimnir' };
+const ROOM_BOSS = { hall: 'cairn', forge: 'slag', root: 'hrimnir', vault: 'abbess' };
 
 export function drawMap(ctx, game, t) {
   ctx.save();
   ctx.fillStyle = 'rgba(3,5,8,0.88)';
   ctx.fillRect(0, 0, W, H);
-  const w = 840;
+  const w = 880;
   const h = 504;
   const x = W / 2 - w / 2;
   const y = H / 2 - h / 2;
@@ -892,29 +1150,41 @@ export function drawMap(ctx, game, t) {
   text(ctx, `STUDY  ${insightOf(game.study)} / ${totalStudyEntries()}`, x + w - 36, y + 40, {
     size: 10, align: 'right', color: rgba(GOLD, 0.6), spacing: 2, display: true,
   });
-  const cw = 112;
-  const ch = 48;
-  const gx = 112;
-  const gy = 76;
-  const ox = x + 58;
-  const oy = y + 92;
+  const cw = 96;
+  const ch = 46;
+  const gx = 102;
+  const gy = 68;
+  const ox = x + 40;
+  const oy = y + 88;
   const pos = (id) => ({ x: ox + MAP_LAYOUT[id][0] * gx, y: oy + MAP_LAYOUT[id][1] * gy });
-  // paths
+  // paths: straight for neighbours in a row or column, elbow otherwise
   for (const [a, b] of MAP_LINKS) {
     const pa = pos(a);
     const pb = pos(b);
-    const midX = pa.x + cw + (pb.x - pa.x - cw) / 2;
+    const ac = { x: pa.x + cw / 2, y: pa.y + ch / 2 };
+    const bc = { x: pb.x + cw / 2, y: pb.y + ch / 2 };
     ctx.strokeStyle = 'rgba(216,189,134,0.24)';
     ctx.lineWidth = 1.4;
     ctx.beginPath();
-    ctx.moveTo(pa.x + cw, pa.y + ch / 2);
-    ctx.lineTo(midX, pa.y + ch / 2);
-    ctx.lineTo(midX, pb.y + ch / 2);
-    ctx.lineTo(pb.x, pb.y + ch / 2);
+    if (Math.abs(pa.y - pb.y) < 1) {
+      ctx.moveTo(pa.x + cw, ac.y);
+      ctx.lineTo(pb.x, bc.y);
+    } else if (Math.abs(pa.x - pb.x) < 1) {
+      const top = pa.y < pb.y ? pa : pb;
+      const bot = pa.y < pb.y ? pb : pa;
+      ctx.moveTo(top.x + cw / 2, top.y + ch);
+      ctx.lineTo(bot.x + cw / 2, bot.y);
+    } else {
+      const midX = pa.x + cw + (pb.x - pa.x - cw) / 2;
+      ctx.moveTo(pa.x + cw, ac.y);
+      ctx.lineTo(midX, ac.y);
+      ctx.lineTo(midX, bc.y);
+      ctx.lineTo(pb.x, bc.y);
+    }
     ctx.stroke();
     ctx.fillStyle = 'rgba(216,189,134,0.5)';
     ctx.beginPath();
-    ctx.arc(midX, pb.y + ch / 2, 2.2, 0, TAU);
+    ctx.arc(bc.x, bc.y, 2.2, 0, TAU);
     ctx.fill();
   }
   for (const id of Object.keys(MAP_LAYOUT)) {
@@ -932,12 +1202,13 @@ export function drawMap(ctx, game, t) {
     ctx.stroke();
     const label = seen ? game.roomNames[id].toUpperCase() : 'UNKNOWN';
     const words = label.split(' ');
-    const rows = seen && words.length >= 2 ? [words[0], words.slice(1).join(' ')] : [label];
+    let rows = seen && words.length >= 2 ? [words[0], words.slice(1).join(' ')] : [label];
+    if (rows.length === 1 && label.length > 11) rows = [words.slice(0, Math.ceil(words.length / 2)).join(' '), words.slice(Math.ceil(words.length / 2)).join(' ')];
     rows.slice(0, 2).forEach((row, j) => {
-      text(ctx, row, pnt.x + cw / 2, pnt.y + ch / 2 + (rows.length > 1 ? -3 + j * 13 : 4), {
-        size: seen ? 10 : 9, align: 'center',
+      text(ctx, row, pnt.x + cw / 2, pnt.y + ch / 2 + (rows.length > 1 ? -4 + j * 12 : 4), {
+        size: seen ? 9 : 8, align: 'center',
         color: current ? '#fff2d4' : seen ? 'rgba(230,224,212,0.8)' : 'rgba(190,200,208,0.25)',
-        spacing: seen ? 1 : 1.2, display: true, weight: current ? '600' : '500',
+        spacing: seen ? 0.8 : 1, display: true, weight: current ? '600' : '500',
       });
     });
     if (current) {
@@ -949,8 +1220,8 @@ export function drawMap(ctx, game, t) {
       diamond(ctx, pnt.x + cw / 2, pnt.y - 12 - Math.sin(t * 3) * 2, 4, rgba('#ffe3a8', 0.9));
     }
     if (seen && ROOM_BOSS[id]) {
-      const bx = pnt.x + cw - 13;
-      const by = pnt.y + 13;
+      const bx = pnt.x + cw - 11;
+      const by = pnt.y + 11;
       const dead = game.flags[ROOM_BOSS[id]];
       diamond(ctx, bx, by, 4.5, dead ? 'rgba(150,210,190,0.8)' : 'rgba(230,96,96,0.92)', 'rgba(0,0,0,0.4)');
     }
@@ -959,7 +1230,7 @@ export function drawMap(ctx, game, t) {
       const rx = pnt.x + Math.min(cw - 14, Math.max(14, ((game.player.x / game.room.w) * cw)));
       ctx.fillStyle = CYAN;
       ctx.beginPath();
-      ctx.arc(rx, pnt.y + ch - 8, 2.4, 0, TAU);
+      ctx.arc(rx, pnt.y + ch - 7, 2.4, 0, TAU);
       ctx.fill();
     }
   }

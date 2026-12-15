@@ -193,7 +193,7 @@ export const ROOMS = {
     ],
     doors: [
       { x: 34, y: 404, w: 50, h: 76, to: 'pass', tx: 1600, ty: 440, label: 'Ashen Pass' },
-      { x: 1678, y: 404, w: 50, h: 76, to: 'hall', tx: 104, ty: 460, label: 'Fallen Hall' },
+      { x: 1678, y: 404, w: 50, h: 76, to: 'grotto', tx: 110, ty: 480, label: 'Whalebone Grotto' },
     ],
     shrine: { x: 168, y: 480 },
     enemies: [
@@ -247,8 +247,8 @@ export const ROOMS = {
     ],
     hazards: [],
     doors: [
-      { x: 34, y: 384, w: 50, h: 76, to: 'fen', tx: 1600, ty: 480, label: 'Weeping Fen' },
-      { x: 1838, y: 384, w: 50, h: 76, to: 'stair', tx: 120, ty: 680, label: 'The Long Stair', sealed: 'cairn' },
+      { x: 34, y: 384, w: 50, h: 76, to: 'grotto', tx: 1940, ty: 480, label: 'Whalebone Grotto' },
+      { x: 1838, y: 384, w: 50, h: 76, to: 'forge', tx: 110, ty: 480, label: 'The Cinder Forge', sealed: 'cairn' },
     ],
     shrine: { x: 210, y: 460 },
     enemies: [
@@ -295,12 +295,12 @@ export const ROOMS = {
       R(480, 415, 200, 20, 'ledge'),
       R(760, 295, 200, 20, 'ledge'),
       R(1060, 170, 220, 20, 'ledge'),
-      R(1260, 60, 148, 20, 'ledge'),
+      R(1260, 86, 148, 20, 'ledge'),
     ],
     hazards: [],
     doors: [
-      { x: 34, y: 604, w: 50, h: 76, to: 'hall', tx: 1790, ty: 460, label: 'Fallen Hall' },
-      { x: 1286, y: 18, w: 50, h: 76, to: 'root', tx: 110, ty: 500, label: "Hrímnir's Root" },
+      { x: 34, y: 604, w: 50, h: 76, to: 'forge', tx: 1940, ty: 480, label: 'The Cinder Forge' },
+      { x: 1286, y: 44, w: 50, h: 76, to: 'root', tx: 110, ty: 500, label: "Hrímnir's Root" },
     ],
     shrine: { x: 150, y: 680 },
     enemies: [
@@ -378,14 +378,198 @@ export const ROOMS = {
       { t: 'bones', x: 700, y: 500 },
     ],
   },
+
+  // ---------------------------------------------------------------- new rooms
+
+  grotto: {
+    name: 'Whalebone Grotto',
+    subtitle: 'The sea keeps its dead below the fen',
+    bg: 'grotto',
+    w: 2080,
+    h: 640,
+    ambient: 'bubbles',
+    music: 'explore',
+    palette: {
+      rockLit: '#39566a', rockMid: '#1d3341', rockDeep: '#060d14',
+      rim: '#9ff0f2', accent: '#5fe6e0', fog: '#6fa2b8', grade: '#0f3550', gradeA: 0.22,
+      glow: '#7fe9ff',
+    },
+    solids: [
+      R(0, 0, 2080, 32), R(0, 0, 32, 640), R(2048, 0, 32, 640),
+      R(0, 480, 400, 160), R(500, 480, 260, 160), R(860, 480, 420, 160), R(1380, 480, 700, 160),
+      R(110, 386, 140, 20, 'ledge'), R(60, 296, 190, 20, 'ledge'),
+      R(920, 390, 160, 20, 'ledge'), R(1160, 320, 150, 20, 'ledge'),
+      R(1780, 392, 150, 20, 'ledge'), R(1580, 306, 160, 20, 'ledge'),
+      R(1850, 150, 150, 20, 'ledge'),
+    ],
+    hazards: [
+      { x: 400, y: 560, w: 100, h: 80, kind: 'water' },
+      { x: 760, y: 560, w: 100, h: 80, kind: 'water' },
+      { x: 1280, y: 560, w: 100, h: 80, kind: 'water' },
+      { x: 1890, y: 150, w: 80, h: 330, kind: 'updraft' },
+    ],
+    doors: [
+      { x: 34, y: 404, w: 50, h: 76, to: 'fen', tx: 1600, ty: 480, label: 'Weeping Fen' },
+      { x: 34, y: 220, w: 50, h: 76, to: 'vault', tx: 110, ty: 500, label: 'The Drowned Vault' },
+      { x: 1996, y: 404, w: 50, h: 76, to: 'hall', tx: 104, ty: 460, label: 'Fallen Hall', sealed: 'grotto_open' },
+    ],
+    shrine: { x: 170, y: 480 },
+    seals: [
+      { x: 1046, y: 392, w: 44, h: 88, hp: 28, name: 'Tide Seal' },
+      { x: 1652, y: 218, w: 44, h: 88, hp: 28, name: 'Tide Seal' },
+    ],
+    enemies: [
+      { t: 'brine', x: 650, y: 480 },
+      { t: 'wisp', x: 1120, y: 300 },
+      { t: 'draugr', x: 1460, y: 480 },
+      { t: 'brine', x: 1760, y: 480 },
+    ],
+    pickups: [
+      { t: 'shard', x: 592, y: 446 },
+      { t: 'shard', x: 1230, y: 440 },
+      { t: 'shard', x: 1670, y: 268 },
+      { t: 'mead', x: 1924, y: 118 },
+    ],
+    lore: [
+      {
+        x: 548, y: 480,
+        title: 'The Whalebone Road',
+        lines: [
+          'A whale swam up the fen when the sea still reached it. It did not swim back.',
+          'The seals on the east gate were grown, not carved. Break them both and the way remembers itself.',
+          'Where the water climbs, a drowned stair waits behind the old door.',
+        ],
+      },
+    ],
+    decor: [
+      { t: 'lantern', x: 900, y: 420 }, { t: 'sunken', x: 1310, y: 592 },
+      { t: 'bones', x: 1500, y: 480 }, { t: 'stones', x: 1700, y: 480 },
+      { t: 'torch', x: 720, y: 480 }, { t: 'roots', x: 1900, y: 32 },
+      { t: 'sunken', x: 430, y: 640 }, { t: 'sunken', x: 800, y: 640 },
+    ],
+  },
+
+  vault: {
+    name: 'The Drowned Vault',
+    subtitle: 'What the tide swore to keep',
+    bg: 'vault',
+    w: 1280,
+    h: 608,
+    ambient: 'motes',
+    music: 'explore',
+    palette: {
+      rockLit: '#4a5578', rockMid: '#252e4c', rockDeep: '#070a16',
+      rim: '#cfe0ff', accent: '#8fb8ff', fog: '#8f9fc9', grade: '#1a2450', gradeA: 0.22,
+      glow: '#b8d4ff',
+    },
+    solids: [
+      R(0, 0, 1280, 32), R(0, 0, 32, 608), R(1248, 0, 32, 608), R(0, 500, 1280, 108),
+      R(180, 420, 160, 20, 'ledge'), R(460, 340, 140, 20, 'ledge'),
+      R(760, 420, 160, 20, 'ledge'), R(1040, 340, 150, 20, 'ledge'),
+    ],
+    hazards: [],
+    doors: [
+      { x: 34, y: 424, w: 50, h: 76, to: 'grotto', tx: 110, ty: 296, label: 'Whalebone Grotto' },
+    ],
+    shrine: { x: 150, y: 500 },
+    enemies: [
+      { t: 'brine', x: 560, y: 500 },
+      { t: 'wisp', x: 700, y: 300 },
+    ],
+    boss: { t: 'abbess', x: 1080, y: 500, arena: [820, 1240] },
+    pickups: [
+      { t: 'heart', x: 252, y: 380 },
+      { t: 'shard', x: 530, y: 300 },
+      { t: 'shard', x: 840, y: 380 },
+      { t: 'shard', x: 1116, y: 300 },
+    ],
+    lore: [
+      {
+        x: 420, y: 500,
+        title: 'The Drowned Vow',
+        lines: [
+          'A vow spoken under the tide cannot be unsaid. The Abbess keeps every one of them.',
+          'She was a seer before the water took her, and she still counts the debts of the living.',
+          'Break her crown and the vault will let its treasures go.',
+        ],
+      },
+    ],
+    decor: [
+      { t: 'lantern', x: 300, y: 420 }, { t: 'statue', x: 620, y: 500 },
+      { t: 'sunken', x: 900, y: 560 }, { t: 'banner', x: 500, y: 32 },
+      { t: 'roots', x: 1000, y: 32 }, { t: 'stones', x: 720, y: 500 },
+    ],
+  },
+
+  forge: {
+    name: 'The Cinder Forge',
+    subtitle: 'Where the gods hammered their last blades',
+    bg: 'forge',
+    w: 2080,
+    h: 640,
+    ambient: 'embers',
+    music: 'explore',
+    palette: {
+      rockLit: '#5b3a2c', rockMid: '#321d16', rockDeep: '#0b0504',
+      rim: '#ffc27a', accent: '#ff7a3a', fog: '#c08560', grade: '#4f1f10', gradeA: 0.22,
+      glow: '#ff9a52',
+    },
+    solids: [
+      R(0, 0, 2080, 32), R(0, 0, 32, 640), R(2048, 0, 32, 640),
+      R(0, 480, 520, 160), R(620, 480, 420, 160), R(1140, 480, 940, 160),
+      R(300, 392, 150, 20, 'ledge'), R(700, 384, 150, 20, 'ledge'), R(980, 360, 90, 20, 'ledge'),
+      R(1280, 372, 160, 20, 'ledge'), R(1500, 300, 160, 20, 'ledge'), R(1780, 372, 150, 20, 'ledge'),
+    ],
+    hazards: [
+      { x: 520, y: 560, w: 100, h: 80, kind: 'lava' },
+      { x: 1040, y: 560, w: 100, h: 80, kind: 'lava' },
+      { x: 800, y: 404, w: 44, h: 76, kind: 'flame', period: 2.8, on: 1.05, phase: 0 },
+      { x: 930, y: 404, w: 44, h: 76, kind: 'flame', period: 3.1, on: 1.15, phase: 1.4 },
+      { x: 1330, y: 404, w: 44, h: 76, kind: 'flame', period: 2.6, on: 1.0, phase: 0.6 },
+    ],
+    doors: [
+      { x: 34, y: 404, w: 50, h: 76, to: 'hall', tx: 1790, ty: 460, label: 'Fallen Hall' },
+      { x: 1996, y: 404, w: 50, h: 76, to: 'stair', tx: 120, ty: 680, label: 'The Long Stair', sealed: 'slag' },
+    ],
+    shrine: { x: 150, y: 480 },
+    enemies: [
+      { t: 'ember', x: 760, y: 360 },
+      { t: 'wisp', x: 960, y: 320 },
+      { t: 'ember', x: 1180, y: 330 },
+    ],
+    boss: { t: 'slag', x: 1700, y: 480, arena: [1220, 2030] },
+    pickups: [
+      { t: 'shard', x: 372, y: 354 },
+      { t: 'shard', x: 1018, y: 322 },
+      { t: 'shard', x: 1570, y: 262 },
+      { t: 'heart', x: 1850, y: 334 },
+    ],
+    lore: [
+      {
+        x: 680, y: 480,
+        title: 'The Cinder Forge',
+        lines: [
+          'Here the gods beat swords into ploughshares, then beat the ploughshares back into swords.',
+          'The last thing they forged was a hound to guard the coals. It has not cooled since.',
+          'The stair beyond the forge leads up to the root. Nothing climbs back down the same.',
+        ],
+      },
+    ],
+    decor: [
+      { t: 'hearth', x: 240, y: 480 }, { t: 'torch', x: 640, y: 480 },
+      { t: 'anvil', x: 730, y: 480 }, { t: 'chain', x: 1100, y: 32 },
+      { t: 'banner', x: 1420, y: 32 }, { t: 'anvil', x: 1900, y: 480 },
+      { t: 'torch', x: 1960, y: 480 }, { t: 'bones', x: 1210, y: 480 },
+    ],
+  },
 };
 
-export const ROOM_ORDER = ['strand', 'pass', 'barrow', 'fen', 'hall', 'stair', 'root'];
+export const ROOM_ORDER = ['strand', 'pass', 'barrow', 'fen', 'grotto', 'vault', 'hall', 'forge', 'stair', 'root'];
 
 export const ROOM_NAMES = Object.fromEntries(Object.entries(ROOMS).map(([k, v]) => [k, v.name]));
 
 // Rooms whose weather and light come from lamps, fires and runes rather than sky.
-export const INDOOR_ROOMS = new Set(['barrow', 'hall', 'root']);
+export const INDOOR_ROOMS = new Set(['barrow', 'grotto', 'vault', 'hall', 'forge', 'root']);
 
 // Travellers with real schedules: they keep to a range by day, draw close to
 // their fire at night, pause to think, and greet the oath-keeper when near.
@@ -481,6 +665,38 @@ export const ROOM_NPCS = {
       night: [
         'The tree still breathes. Listen. Barely, but it breathes.',
         'Hrímnir eats endings. Do not let it swallow yours.',
+      ],
+    },
+  }],
+  grotto: [{
+    id: 'grotto:hrefna', name: 'Hrefna the Lampwright', kind: 'pilgrim',
+    x: 330, y: 480, range: [250, 388], nightRange: [250, 360], speed: 24,
+    palette: ['#2f5f6b', '#10222b', '#a8f0e6'],
+    lines: {
+      day: [
+        'These bones were a whale before the fen was a fen. The sea still visits it.',
+        'The eastern gate is grown shut by two tide seals. Break both, and it opens.',
+        'Hold upward where the bubbles rise. The old stair to the vault is on the far ledge, and the air will carry you.',
+      ],
+      night: [
+        'The sea glows brightest when it thinks nobody is watching.',
+        'If you hear singing behind the western door, that is the Abbess counting her debts.',
+      ],
+    },
+  }],
+  forge: [{
+    id: 'forge:volund', name: 'Völund the Ash-Smith', kind: 'skald',
+    x: 330, y: 480, range: [270, 400], nightRange: [270, 380], speed: 20,
+    palette: ['#7a3a20', '#230d08', '#ffb066'],
+    lines: {
+      day: [
+        'I shoe horses for nobody now. The coals do not care for company.',
+        'The Slag Hound guards the stair door. It cannot turn quickly after a charge. Let it run past, then strike.',
+        'The vents on the floor breathe fire in a slow rhythm. Count it, and walk between breaths.',
+      ],
+      night: [
+        'A forge never truly sleeps. Neither does what I made in it.',
+        'When the Hound falls, the Long Stair opens. Bring water. Bring nerve.',
       ],
     },
   }],

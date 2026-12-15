@@ -1,7 +1,7 @@
 // The Study: a persistent archive of lore, beasts and oath insights.
 // Discovery fills the archive; deliberate study turns knowledge into boons.
 
-import { W, H, TAU, clamp, rgba, text, wrapText, easeOutCubic } from './core.js';
+import { W, H, TAU, clamp, rgba, text, wrapText, easeOutCubic, rrect } from './core.js';
 import { ROOMS, ROOM_TRAVELLER_COUNT } from './rooms.js';
 
 const GOLD = '#d8bd86';
@@ -50,6 +50,34 @@ export const BESTIARY = [
     hint: 'The roots of Hrímnir stir when their master wakes.',
   },
   {
+    id: 'brine', name: 'Brine-Spitter', epithet: 'What the tide left to guard',
+    stats: [['Vitality', '22'], ['Pace', 'Dogged'], ['Threat', 'Ranged']],
+    lore: 'A tide-crab grown too large on the wreckage of the grotto. Its shell is a wall of barnacles and its spittle bites like salt in a wound.',
+    tell: 'It rears back and its throat sac glows before it spits. Close the distance during the glow, or dash under the arc.',
+    hint: 'Armoured tide-crabs scuttle through the Whalebone Grotto and the Drowned Vault.',
+  },
+  {
+    id: 'ember', name: 'Cinderwing', epithet: 'A spark that learned to hunt',
+    stats: [['Vitality', '16'], ['Pace', 'Erratic'], ['Threat', 'Dive']],
+    lore: 'Bats that nested in the forge chimney for a hundred winters. The coals soaked into their wings, and now they carry fire on the wind.',
+    tell: 'It sweeps its burning wings back and flares before diving. Move sideways and swat it as it passes.',
+    hint: 'Cinderwings wheel above the lava channels of the Cinder Forge.',
+  },
+  {
+    id: 'slag', name: 'The Slag Hound', epithet: 'The last blade the gods forged',
+    stats: [['Vitality', '150'], ['Pace', 'Explosive'], ['Threat', 'Mini-boss']],
+    lore: 'The gods made a hound of furnace slag to guard the stair to the World Tree. It has been cooling ever since, and it is still angry about it.',
+    tell: 'It crouches and scrapes the floor before a charge, then needs a breath to turn. Vents on the floor flare before they burn. Strike after the charge, never during it.',
+    hint: 'Something massive breathes beside the stair door in the Cinder Forge.',
+  },
+  {
+    id: 'abbess', name: 'The Tidebound Abbess', epithet: 'Keeper of drowned vows',
+    stats: [['Vitality', '190'], ['Pace', 'Unsteady'], ['Threat', 'Mini-boss']],
+    lore: 'A seer who bound herself to the tide to keep the vault safe. The water kept her side of the bargain a little too well.',
+    tell: 'Her trident glows before every volley, and she ripples out of reach when you get close. Watch the floor rings in her second fury.',
+    hint: 'Behind the old door above the Whalebone Grotto, something sings under the water.',
+  },
+  {
     id: 'cairn', name: 'The Cairn Warden', epithet: 'Keeper of an empty grave',
     stats: [['Vitality', '330'], ['Pace', 'Heavy'], ['Threat', 'Guardian']],
     lore: 'A grave that was never filled, stacked into the shape of a man. It does not want the hall. It wants the oath you carry.',
@@ -70,6 +98,7 @@ export const BOONS = [
   { id: 'mead', name: 'Mead Mastery', req: 5, desc: 'Each horn of mead mends 3 wounds instead of 2.' },
   { id: 'swift', name: 'Swift Runes', req: 8, desc: 'Dash recovers 22% faster. Thrown axes return 15% sooner.' },
   { id: 'oath', name: 'Oathbound', req: 13, desc: '+1 maximum heart. The tree remembers your name.' },
+  { id: 'runeMaster', name: 'Rune Mastery', req: 18, desc: 'Rune Nova recharges 25% faster. Dash recovers 10% faster.' },
 ];
 
 export const STUDY_TABS = ['LORE', 'BEASTS', 'OATH'];
@@ -165,10 +194,12 @@ export function getStudyBonuses(study) {
     meadMastery: has('mead'),
     swiftRunes: has('swift'),
     oathbound: has('oath'),
+    runeMaster: has('runeMaster'),
     bonusDamage: has('keen') ? 2 : 0,
     heal: has('mead') ? 3 : 2,
-    dashCdMul: has('swift') ? 0.78 : 1,
+    dashCdMul: (has('swift') ? 0.78 : 1) * (has('runeMaster') ? 0.9 : 1),
     axeRechargeMul: has('swift') ? 0.85 : 1,
+    novaCdMul: has('runeMaster') ? 0.75 : 1,
   };
 }
 
@@ -300,6 +331,17 @@ function drawBoonGlyph(ctx, x, y, id, active, t) {
     ctx.beginPath(); ctx.moveTo(-11, -5); ctx.lineTo(-1, -5); ctx.lineTo(-4, -10);
     ctx.moveTo(-6, 2); ctx.lineTo(4, 2); ctx.lineTo(1, -3);
     ctx.moveTo(-2, 9); ctx.lineTo(9, 9); ctx.lineTo(6, 4); ctx.stroke();
+  } else if (id === 'runeMaster') {
+    // six-pointed rune star around a bright core
+    ctx.beginPath();
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * TAU - Math.PI / 2;
+      const b = ((i + 0.5) / 6) * TAU - Math.PI / 2;
+      ctx.lineTo(Math.cos(a) * 12, Math.sin(a) * 12);
+      ctx.lineTo(Math.cos(b) * 5, Math.sin(b) * 5);
+    }
+    ctx.closePath(); ctx.stroke();
+    ctx.beginPath(); ctx.arc(0, 0, 2.6, 0, TAU); ctx.fill();
   } else {
     ctx.beginPath();
     ctx.moveTo(0, -11); ctx.lineTo(8, -5); ctx.lineTo(8, 2); ctx.quadraticCurveTo(0, 10, -8, 2);
@@ -343,6 +385,37 @@ export class StudyScreen {
       if (this.feedback.t <= 0) this.feedback = null;
     }
     if (Input.justPressed('back') || Input.justPressed('study')) return 'close';
+    // Pointer and touch support: tabs, list rows, STUDY and CLOSE buttons.
+    if (Input.pointer && Input.pointer.justClicked) {
+      const px = Input.pointer.x;
+      const py = Input.pointer.y;
+      const hit = this._hit || { tabs: [], rows: [] };
+      for (const tb of hit.tabs || []) {
+        if (px >= tb.x && px <= tb.x + tb.w && py >= tb.y && py <= tb.y + tb.h) {
+          this.tab = tb.i;
+          this.feedback = null;
+          Audio.play('ui');
+          return null;
+        }
+      }
+      if (hit.study && px >= hit.study.x && px <= hit.study.x + hit.study.w && py >= hit.study.y && py <= hit.study.y + hit.study.h) {
+        this.studySelected(game, Audio);
+        return null;
+      }
+      if (hit.close && px >= hit.close.x && px <= hit.close.x + hit.close.w && py >= hit.close.y && py <= hit.close.y + hit.close.h) {
+        Audio.play('ui');
+        return 'close';
+      }
+      if (this.tab !== 2) {
+        for (const r of hit.rows || []) {
+          if (px >= r.x && px <= r.x + r.w && py >= r.y && py <= r.y + r.h) {
+            if (this.sel[this.tab] === r.i) this.studySelected(game, Audio);
+            else { this.sel[this.tab] = r.i; this.feedback = null; Audio.play('ui'); }
+            return null;
+          }
+        }
+      }
+    }
     const list = this.currentList();
     if (Input.justPressed('left') || Input.justPressed('right')) {
       const dir = Input.justPressed('right') ? 1 : -1;
@@ -363,34 +436,36 @@ export class StudyScreen {
         this.feedback = null;
       }
     }
-    if (Input.justPressed('confirm')) {
-      if (this.tab === 2) {
-        const boons = getStudyBonuses(game.study);
-        const next = BOONS.find((b) => boons.insight < b.req);
-        this.say(next ? `Next insight: ${next.name} at ${next.req} studied entries.` : 'Every insight has been earned. The Study is complete.', 'info');
-        Audio.play('ui');
-        return null;
-      }
-      const res = tryStudy(game, this.tab, this.sel[this.tab]);
-      if (res.ok) {
-        Audio.play('study');
-        let msg = `Studied: ${res.entry.name || res.entry.title}.  +1 Insight`;
-        if (res.newly && res.newly.length) {
-          const names = res.newly.map((id) => BOONS.find((b) => b.id === id)?.name).filter(Boolean).join(', ');
-          msg = `Insight ${res.insight}/${totalStudyEntries()} — Boon earned: ${names}`;
-          Audio.play('rune');
-        }
-        this.say(msg, 'good');
-        if (typeof game.onProgress === 'function') game.onProgress();
-      } else if (res.reason === 'already') {
-        this.say('Already studied. Its lesson is part of you now.', 'info');
-        Audio.play('ui');
-      } else {
-        this.say('Not yet found. Walk the realms and listen.', 'warn');
-        Audio.play('sealed');
-      }
-    }
+    if (Input.justPressed('confirm')) this.studySelected(game, Audio);
     return null;
+  }
+
+  studySelected(game, Audio) {
+    if (this.tab === 2) {
+      const boons = getStudyBonuses(game.study);
+      const next = BOONS.find((b) => boons.insight < b.req);
+      this.say(next ? `Next insight: ${next.name} at ${next.req} studied entries.` : 'Every insight has been earned. The Study is complete.', 'info');
+      Audio.play('ui');
+      return;
+    }
+    const res = tryStudy(game, this.tab, this.sel[this.tab]);
+    if (res.ok) {
+      Audio.play('study');
+      let msg = `Studied: ${res.entry.name || res.entry.title}.  +1 Insight`;
+      if (res.newly && res.newly.length) {
+        const names = res.newly.map((id) => BOONS.find((b) => b.id === id)?.name).filter(Boolean).join(', ');
+        msg = `Insight ${res.insight}/${totalStudyEntries()} — Boon earned: ${names}`;
+        Audio.play('rune');
+      }
+      this.say(msg, 'good');
+      if (typeof game.onProgress === 'function') game.onProgress();
+    } else if (res.reason === 'already') {
+      this.say('Already studied. Its lesson is part of you now.', 'info');
+      Audio.play('ui');
+    } else {
+      this.say('Not yet found. Walk the realms and listen.', 'warn');
+      Audio.play('sealed');
+    }
   }
 
   draw(ctx, game) {
@@ -443,6 +518,7 @@ export class StudyScreen {
     const tabsX = px + 34;
     const tabsY = py + 104;
     let tx = tabsX;
+    this._hit = { tabs: [], rows: [], study: null, close: null };
     STUDY_TABS.forEach((label, i) => {
       const active = this.tab === i;
       const count = i === 0
@@ -451,6 +527,7 @@ export class StudyScreen {
       const labelFull = `${label}  ${count}`;
       ctx.font = `${active ? '600' : '500'} 14px 'Cinzel', Georgia, serif`;
       const w = ctx.measureText(labelFull).width;
+      this._hit.tabs.push({ i, x: tx - 10, y: tabsY - 20, w: w + 20, h: 38 });
       text(ctx, labelFull, tx, tabsY, {
         size: 14, color: active ? BONE : 'rgba(154,168,178,0.6)', spacing: 2.4, display: true,
         weight: active ? '600' : '500',
@@ -485,9 +562,11 @@ export class StudyScreen {
       ctx.strokeStyle = 'rgba(216,189,134,0.18)';
       ctx.lineWidth = 1;
       ctx.strokeRect(listX + 0.5, bodyY + 0.5, listW - 1, bodyH - 1);
-      const rowH = 37;
+      const rowH = Math.min(37, Math.floor((bodyH - 14) / Math.max(1, list.length)));
+      const compact = rowH < 32;
       list.forEach((entry, i) => {
         const y = bodyY + 8 + i * rowH;
+        this._hit.rows.push({ i, x: listX, y, w: listW, h: rowH - 3 });
         const active = i === selIdx;
         const isLore = this.tab === 0;
         const known = isLore ? state.discoveredLore.includes(entry.id) : state.seenBeasts.includes(entry.id);
@@ -502,12 +581,13 @@ export class StudyScreen {
           ctx.fillStyle = rgba(GOLD, 0.85);
           ctx.fillRect(listX + 1, y, 2, rowH - 3);
         }
-        statusDot(ctx, listX + 21, y + 17, studied ? 'studied' : known ? 'known' : 'unknown');
-        text(ctx, String(i + 1).padStart(2, '0'), listX + 34, y + 21, {
+        const midY = y + rowH / 2;
+        statusDot(ctx, listX + 21, midY + (compact ? 1 : 3), studied ? 'studied' : known ? 'known' : 'unknown');
+        text(ctx, String(i + 1).padStart(2, '0'), listX + 34, midY + (compact ? 4 : 7), {
           size: 9, color: 'rgba(170,185,195,0.36)', spacing: 1.2,
         });
-        text(ctx, known ? (entry.name || entry.title) : (isLore ? '— unread rune —' : '— unknown beast —'), listX + 58, y + 22, {
-          size: known ? 15 : 13, color: active ? BONE : known ? 'rgba(225,219,205,0.78)' : 'rgba(140,152,160,0.42)',
+        text(ctx, known ? (entry.name || entry.title) : (isLore ? '— unread rune —' : '— unknown beast —'), listX + 58, midY + (compact ? 5 : 8), {
+          size: known ? (compact ? 13 : 15) : (compact ? 12 : 13), color: active ? BONE : known ? 'rgba(225,219,205,0.78)' : 'rgba(140,152,160,0.42)',
           italic: !known || isLore, weight: isLore ? '500' : '500',
         });
       });
@@ -530,12 +610,32 @@ export class StudyScreen {
     text(ctx, '↑ ↓  choose     A  D  archive     ENTER  study     ESC / C  close', px + 32, py + ph - 22, {
       size: 11, color: 'rgba(196,205,212,0.52)', spacing: 1.6,
     });
+    // pointer-friendly buttons: CLOSE and STUDY / hint
+    const studyLabel = this.tab === 2 ? 'HINT' : 'STUDY';
+    const closeBox = { x: px + pw - 30 - 74, y: py + ph - 34, w: 74, h: 24 };
+    const studyBox = { x: closeBox.x - 10 - 96, y: py + ph - 34, w: 96, h: 24 };
+    for (const [b, label, hot] of [[closeBox, 'CLOSE', false], [studyBox, studyLabel, true]]) {
+      ctx.fillStyle = hot ? rgba(GOLD, 0.2) : 'rgba(16,24,32,0.78)';
+      rrect(ctx, b.x, b.y, b.w, b.h, 3);
+      ctx.fill();
+      ctx.strokeStyle = rgba(GOLD, hot ? 0.7 : 0.34);
+      ctx.lineWidth = 1;
+      rrect(ctx, b.x + 0.5, b.y + 0.5, b.w - 1, b.h - 1, 3);
+      ctx.stroke();
+      text(ctx, label, b.x + b.w / 2, b.y + 16, {
+        size: 10, align: 'center', color: hot ? BONE : 'rgba(206,200,188,0.75)', spacing: 1.6, display: true,
+      });
+    }
+    this._hit.close = closeBox;
+    this._hit.study = studyBox;
     const fb = this.feedback;
     if (fb) {
       const a = clamp(fb.t / 0.45, 0, 1);
       const col = fb.tone === 'good' ? '#ffe3a8' : fb.tone === 'warn' ? '#ffb0a0' : fb.tone === 'info' ? '#bfe1ee' : '#d8d2c4';
       ctx.globalAlpha = openK * a;
-      text(ctx, fb.text, px + pw - 32, py + ph - 22, { size: 13, align: 'right', color: col, italic: true });
+      const maxW = studyBox.x - (px + 360) - 20;
+      const rows = wrapText ? wrapText(ctx, fb.text, maxW, 12) : [fb.text];
+      text(ctx, rows[0], studyBox.x - 14, py + ph - 18, { size: 12, align: 'right', color: col, italic: true });
       ctx.globalAlpha = openK;
     }
     ctx.restore();
@@ -662,12 +762,12 @@ export class StudyScreen {
     text(ctx, 'Knowledge becomes strength. Every two entries committed to memory wake the next boon.', x, y + 14, {
       size: 15, color: 'rgba(225,220,208,0.78)', italic: true,
     });
-    const cardW = (w - 3 * 14) / 4;
+    const cardW = (w - (BOONS.length - 1) * 12) / BOONS.length;
     BOONS.forEach((boon, i) => {
       const active = insight >= boon.req;
-      const cx = x + i * (cardW + 14);
-      const cy = y + 34;
-      const ch = 190;
+      const cx = x + i * (cardW + 12);
+      const cy = y + 28;
+      const ch = 176;
       const g = ctx.createLinearGradient(cx, cy, cx, cy + ch);
       g.addColorStop(0, active ? 'rgba(36,48,58,0.86)' : 'rgba(12,18,25,0.7)');
       g.addColorStop(1, active ? 'rgba(12,20,28,0.9)' : 'rgba(7,11,16,0.75)');
@@ -676,28 +776,28 @@ export class StudyScreen {
       ctx.strokeStyle = active ? rgba(GOLD, 0.62 + Math.sin(this.t * 2.4 + i) * 0.12) : 'rgba(140,155,165,0.2)';
       ctx.lineWidth = active ? 1.5 : 1;
       ctx.strokeRect(cx + 0.5, cy + 0.5, cardW - 1, ch - 1);
-      drawBoonGlyph(ctx, cx + cardW / 2, cy + 36, boon.id, active, this.t);
-      text(ctx, boon.name, cx + cardW / 2, cy + 76, {
-        size: 15, align: 'center', color: active ? BONE : 'rgba(170,180,186,0.58)', display: true, weight: '500', spacing: 1,
+      drawBoonGlyph(ctx, cx + cardW / 2, cy + 32, boon.id, active, this.t);
+      text(ctx, boon.name, cx + cardW / 2, cy + 66, {
+        size: 14, align: 'center', color: active ? BONE : 'rgba(170,180,186,0.58)', display: true, weight: '500', spacing: 1,
       });
-      text(ctx, active ? 'AWAKE' : `NEEDS ${boon.req} INSIGHT`, cx + cardW / 2, cy + 96, {
+      text(ctx, active ? 'AWAKE' : `NEEDS ${boon.req} INSIGHT`, cx + cardW / 2, cy + 84, {
         size: 8, align: 'center', color: active ? CYAN : 'rgba(156,168,176,0.45)', spacing: 1.8,
       });
-      const rows = wrapText(ctx, boon.desc, cardW - 24, 13);
+      const rows = wrapText(ctx, boon.desc, cardW - 24, 12.5);
       rows.forEach((row, j) => {
-        text(ctx, row, cx + cardW / 2, cy + 122 + j * 18, {
-          size: 13, align: 'center', color: active ? 'rgba(230,224,212,0.85)' : 'rgba(150,160,168,0.5)',
+        text(ctx, row, cx + cardW / 2, cy + 108 + j * 17, {
+          size: 12.5, align: 'center', color: active ? 'rgba(230,224,212,0.85)' : 'rgba(150,160,168,0.5)',
         });
       });
       if (!active) {
         ctx.fillStyle = 'rgba(255,255,255,0.06)';
-        ctx.fillRect(cx + 18, cy + ch - 20, cardW - 36, 3);
+        ctx.fillRect(cx + 18, cy + ch - 14, cardW - 36, 3);
         ctx.fillStyle = rgba(GOLD, 0.6);
-        ctx.fillRect(cx + 18, cy + ch - 20, (cardW - 36) * clamp(insight / boon.req, 0, 1), 3);
+        ctx.fillRect(cx + 18, cy + ch - 14, (cardW - 36) * clamp(insight / boon.req, 0, 1), 3);
       }
     });
 
-    const sy = y + 250;
+    const sy = y + 218;
     divider(ctx, x, sy, x + w, 0.25);
     const stats = [
       ['Oath', game.objective()],
@@ -710,15 +810,10 @@ export class StudyScreen {
     const colW = w / 3;
     stats.forEach(([label, value], i) => {
       const sx = x + (i % 3) * colW;
-      const yy = sy + 30 + Math.floor(i / 3) * 48;
+      const yy = sy + 20 + Math.floor(i / 3) * 36;
       text(ctx, String(label).toUpperCase(), sx, yy, { size: 9, color: 'rgba(160,180,195,0.5)', spacing: 1.8 });
-      const clipped = wrapText(ctx, String(value), colW - 26, 15)[0];
-      text(ctx, clipped, sx, yy + 22, { size: 15, color: 'rgba(230,224,212,0.88)', weight: '500' });
+      const clipped = wrapText(ctx, String(value), colW - 26, 14)[0];
+      text(ctx, clipped, sx, yy + 19, { size: 14, color: 'rgba(230,224,212,0.88)', weight: '500' });
     });
-    if (bonuses.insight > 0) {
-      text(ctx, 'Press ENTER for a hint about the next insight.', x + w, y + h - 8, {
-        size: 11, align: 'right', color: 'rgba(190,200,210,0.45)', italic: true,
-      });
-    }
   }
 }

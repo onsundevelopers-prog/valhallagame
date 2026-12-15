@@ -5,6 +5,7 @@ import {
   W, H, TAU, clamp, lerp, hash, hash2, noise1, rgba, mixHex,
   smoothShape, radialShade, linearShade, text, makeCanvas, rand,
 } from './core.js';
+import { drawViking } from './actors.js';
 
 export const IMAGES = {};
 
@@ -697,20 +698,28 @@ function capOf(id, pal) {
 export function drawHazards(ctx, room, time) {
   const pal = room.palette;
   for (const hz of room.hazards || []) {
-    if (hz.kind === 'water') {
+    if (hz.kind === 'water' || hz.kind === 'lava') {
+      const lava = hz.kind === 'lava';
       ctx.save();
       const g = ctx.createLinearGradient(0, hz.y, 0, hz.y + hz.h);
-      g.addColorStop(0, rgba(mixHex(pal.rockDeep, '#0b2428', 0.55), 0.93));
-      g.addColorStop(0.35, rgba(mixHex(pal.rockDeep, pal.accent, 0.12), 0.94));
-      g.addColorStop(1, '#040709');
+      if (lava) {
+        g.addColorStop(0, '#ffcf7a');
+        g.addColorStop(0.18, '#f06a26');
+        g.addColorStop(0.55, '#8a2410');
+        g.addColorStop(1, '#230805');
+      } else {
+        g.addColorStop(0, rgba(mixHex(pal.rockDeep, '#0b2428', 0.55), 0.93));
+        g.addColorStop(0.35, rgba(mixHex(pal.rockDeep, pal.accent, 0.12), 0.94));
+        g.addColorStop(1, '#040709');
+      }
       ctx.fillStyle = g;
       ctx.fillRect(hz.x, hz.y + 2, hz.w, hz.h);
       // reflected glow mirrored under the surface
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
       const refl = ctx.createLinearGradient(0, hz.y + 2, 0, hz.y + hz.h);
-      refl.addColorStop(0, rgba(pal.accent, 0.16));
-      refl.addColorStop(0.5, rgba(pal.accent, 0.03));
+      refl.addColorStop(0, lava ? 'rgba(255,190,90,0.42)' : rgba(pal.accent, 0.16));
+      refl.addColorStop(0.5, lava ? 'rgba(255,110,40,0.16)' : rgba(pal.accent, 0.03));
       refl.addColorStop(1, rgba(pal.accent, 0));
       ctx.fillStyle = refl;
       ctx.fillRect(hz.x, hz.y + 2, hz.w, hz.h);
@@ -720,28 +729,132 @@ export function drawHazards(ctx, room, time) {
         ctx.beginPath();
         ctx.moveTo(hz.x, hz.y + 4 + layer * 5);
         for (let x = hz.x; x <= hz.x + hz.w; x += 6) {
-          const w = Math.sin(x * 0.055 + time * (1.5 + layer * 0.7) + layer * 2.1) * (2.2 - layer * 0.6);
+          const w = Math.sin(x * 0.055 + time * (lava ? 0.9 + layer * 0.5 : 1.5 + layer * 0.7) + layer * 2.1) * (lava ? 1.8 - layer * 0.5 : 2.2 - layer * 0.6);
           ctx.lineTo(x, hz.y + 3 + layer * 5 + w);
         }
-        ctx.strokeStyle = rgba(layer === 0 ? pal.accent : pal.rim, layer === 0 ? 0.38 : 0.16);
+        ctx.strokeStyle = lava
+          ? `rgba(255,${layer === 0 ? 226 : 170},${layer === 0 ? 140 : 80},${layer === 0 ? 0.85 : 0.4})`
+          : rgba(layer === 0 ? pal.accent : pal.rim, layer === 0 ? 0.38 : 0.16);
         ctx.lineWidth = layer === 0 ? 2 : 1.2;
         ctx.stroke();
       }
-      // glints drifting along the current
+      // glints / bright crust drifting along the current
       for (let i = 0; i < 12; i++) {
         const gx = hz.x + ((i * 41 + time * (10 + (i % 4) * 4)) % hz.w);
         const gy = hz.y + 8 + (i % 5) * 8;
         const a = 0.1 + Math.max(0, Math.sin(time * 2.2 + i * 1.7)) * 0.22;
-        ctx.fillStyle = rgba(pal.rim, a);
-        ctx.fillRect(gx, gy + Math.sin(time * 1.8 + i) * 1.2, 9 + (i % 3) * 5, 1.4);
+        if (lava) {
+          // dark cooling crust plates on the molten surface
+          ctx.fillStyle = 'rgba(40,12,8,0.6)';
+          ctx.beginPath();
+          ctx.ellipse(gx, hz.y + 6 + (i % 4) * 11, 12 + (i % 3) * 5, 3, 0, 0, TAU);
+          ctx.fill();
+          if (i % 3 === 0) {
+            ctx.fillStyle = `rgba(255,225,150,${0.35 + a})`;
+            ctx.beginPath();
+            ctx.arc(hz.x + ((i * 67 + time * 14) % hz.w), hz.y + 5, 2.4 + (i % 2), 0, TAU);
+            ctx.fill();
+          }
+        } else {
+          ctx.fillStyle = rgba(pal.rim, a);
+          ctx.fillRect(gx, gy + Math.sin(time * 1.8 + i) * 1.2, 9 + (i % 3) * 5, 1.4);
+        }
       }
-      // low mist over the water line
+      // low mist / heat glow over the surface line
       const mist = ctx.createLinearGradient(0, hz.y - 8, 0, hz.y + 22);
-      mist.addColorStop(0, rgba(pal.fog, 0));
-      mist.addColorStop(0.45, rgba(pal.fog, 0.1));
-      mist.addColorStop(1, rgba(pal.fog, 0));
+      mist.addColorStop(0, lava ? 'rgba(255,140,70,0)' : rgba(pal.fog, 0));
+      mist.addColorStop(0.45, lava ? 'rgba(255,150,80,0.2)' : rgba(pal.fog, 0.1));
+      mist.addColorStop(1, lava ? 'rgba(255,140,70,0)' : rgba(pal.fog, 0));
       ctx.fillStyle = mist;
-      ctx.fillRect(hz.x - 10, hz.y - 8, hz.w + 20, 32);
+      ctx.fillRect(hz.x - 10, hz.y - 10, hz.w + 20, 36);
+      ctx.restore();
+    } else if (hz.kind === 'flame') {
+      const period = hz.period || 2.8;
+      const on = hz.on || 1.0;
+      const t = ((time + (hz.phase || 0)) % period + period) % period;
+      const left = period - t;
+      const active = t < on;
+      const warn = !active && left < 0.65;
+      ctx.save();
+      const cx = hz.x + hz.w / 2;
+      const baseY = hz.y + hz.h;
+      // iron floor grate
+      ctx.fillStyle = '#1b1412';
+      ctx.fillRect(hz.x - 6, baseY - 8, hz.w + 12, 10);
+      ctx.fillStyle = '#3a2a22';
+      for (let i = 0; i < 5; i++) ctx.fillRect(hz.x - 2 + i * ((hz.w + 4) / 5), baseY - 7, 4, 8);
+      const glow = ctx.createLinearGradient(0, baseY - 8, 0, hz.y - 20);
+      if (active) {
+        glow.addColorStop(0, 'rgba(255,170,80,0.55)');
+        glow.addColorStop(1, 'rgba(255,110,40,0)');
+        ctx.fillStyle = glow;
+        ctx.fillRect(hz.x - 12, hz.y - 20, hz.w + 24, hz.h + 20);
+        // flame tongues
+        for (let k = 0; k < 3; k++) {
+          const px = cx + (k - 1) * 11;
+          const hh = hz.h * (0.72 + 0.22 * Math.sin(time * 11 + k * 2.3 + hz.x));
+          ctx.beginPath();
+          ctx.moveTo(px - 10, baseY - 4);
+          ctx.quadraticCurveTo(px - 12 + Math.sin(time * 9 + k) * 5, baseY - hh * 0.5, px + Math.sin(time * 8 + k * 1.7) * 6, baseY - 6 - hh);
+          ctx.quadraticCurveTo(px + 13 + Math.sin(time * 7 + k) * 5, baseY - hh * 0.45, px + 10, baseY - 4);
+          ctx.closePath();
+          const fg = ctx.createLinearGradient(0, baseY - hh, 0, baseY);
+          fg.addColorStop(0, 'rgba(255,240,190,0.95)');
+          fg.addColorStop(0.4, 'rgba(255,150,60,0.9)');
+          fg.addColorStop(1, 'rgba(180,50,20,0.75)');
+          ctx.fillStyle = fg;
+          ctx.fill();
+        }
+      } else {
+        // warning shimmer just before the vent fires
+        ctx.globalAlpha = warn ? 0.35 + 0.25 * Math.sin(time * 26) : 0.12;
+        ctx.fillStyle = '#ff9a52';
+        ctx.beginPath();
+        ctx.ellipse(cx, baseY - 6, hz.w * 0.5, 5, 0, 0, TAU);
+        ctx.fill();
+        if (warn) {
+          ctx.globalAlpha = 0.5;
+          ctx.fillStyle = '#ffd08a';
+          for (let i = 0; i < 4; i++) {
+            const yy = baseY - 10 - ((time * 70 + i * 19) % 34);
+            ctx.fillRect(cx - 12 + i * 7, yy, 2, 4);
+          }
+        }
+      }
+      ctx.restore();
+    } else if (hz.kind === 'updraft') {
+      ctx.save();
+      const g = ctx.createLinearGradient(hz.x, 0, hz.x + hz.w, 0);
+      g.addColorStop(0, 'rgba(140,235,250,0)');
+      g.addColorStop(0.5, 'rgba(150,235,250,0.12)');
+      g.addColorStop(1, 'rgba(140,235,250,0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(hz.x, hz.y, hz.w, hz.h);
+      ctx.strokeStyle = 'rgba(180,245,255,0.4)';
+      ctx.lineWidth = 1.6;
+      ctx.lineCap = 'round';
+      for (let i = 0; i < 9; i++) {
+        const px = hz.x + hz.w * (0.14 + 0.72 * hash(i * 7.3 + hz.x));
+        const prog = ((time * 0.55 + i * 0.19) % 1);
+        const yy = hz.y + hz.h - prog * hz.h;
+        const len = 14 + (i % 3) * 8;
+        ctx.globalAlpha = Math.sin(prog * Math.PI) * 0.7;
+        ctx.beginPath();
+        ctx.moveTo(px, yy + len);
+        ctx.lineTo(px + Math.sin(time * 5 + i) * 4, yy);
+        ctx.stroke();
+      }
+      for (let i = 0; i < 7; i++) {
+        const px = hz.x + hz.w * (0.2 + 0.6 * hash(i * 3.1 + 2));
+        const prog = ((time * 0.42 + i * 0.31) % 1);
+        const yy = hz.y + hz.h - prog * hz.h;
+        ctx.globalAlpha = 0.5 * Math.sin(prog * Math.PI);
+        ctx.strokeStyle = 'rgba(200,250,255,0.8)';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.arc(px, yy, 3 + (i % 3), 0, TAU);
+        ctx.stroke();
+      }
       ctx.restore();
     } else {
       ctx.save();
@@ -769,6 +882,91 @@ export function drawHazards(ctx, room, time) {
   }
 }
 
+// Tide seals: bolted stone tablets bound with living rune-water.
+export function drawSeal(ctx, s, time, palette) {
+  const pal = palette || {};
+  const cx = s.x + s.w / 2;
+  const cy = s.y + s.h / 2;
+  const pulse = 0.55 + 0.45 * Math.sin(time * 3.2 + s.x * 0.01);
+  ctx.save();
+  // dark stone tablet
+  const g = ctx.createLinearGradient(s.x, s.y, s.x + s.w, s.y + s.h);
+  g.addColorStop(0, '#2e4652');
+  g.addColorStop(0.5, '#1a2e3a');
+  g.addColorStop(1, '#0c1820');
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.moveTo(s.x + 4, s.y);
+  ctx.lineTo(s.x + s.w - 4, s.y);
+  ctx.lineTo(s.x + s.w, s.y + 12);
+  ctx.lineTo(s.x + s.w - 3, s.y + s.h);
+  ctx.lineTo(s.x + 3, s.y + s.h);
+  ctx.lineTo(s.x, s.y + 12);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(8,14,18,0.9)';
+  ctx.lineWidth = 2.4;
+  ctx.stroke();
+  // glowing rune sigil
+  ctx.globalCompositeOperation = 'lighter';
+  const halo = ctx.createRadialGradient(cx, cy, 2, cx, cy, 56);
+  halo.addColorStop(0, `rgba(130,235,250,${0.35 + pulse * 0.25})`);
+  halo.addColorStop(1, 'rgba(130,235,250,0)');
+  ctx.fillStyle = halo;
+  ctx.fillRect(cx - 60, cy - 60, 120, 120);
+  ctx.strokeStyle = `rgba(160,245,255,${0.6 + pulse * 0.35})`;
+  ctx.lineWidth = 2.6;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 15, 0, TAU);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(cx, cy - 22);
+  ctx.lineTo(cx, cy + 22);
+  ctx.moveTo(cx - 18, cy - 4);
+  ctx.lineTo(cx, cy - 17);
+  ctx.lineTo(cx + 18, cy - 4);
+  ctx.moveTo(cx - 12, cy + 14);
+  ctx.lineTo(cx, cy + 22);
+  ctx.lineTo(cx + 12, cy + 14);
+  ctx.stroke();
+  // binding chains to floor and ceiling
+  ctx.strokeStyle = 'rgba(190,235,245,0.4)';
+  ctx.lineWidth = 2;
+  for (let k = 0; k < 4; k++) {
+    const yy = s.y + 8 + k * ((s.h - 16) / 3);
+    ctx.beginPath();
+    ctx.moveTo(s.x - 10, yy);
+    ctx.lineTo(s.x + 6, yy + 4);
+    ctx.moveTo(s.x + s.w + 10, yy);
+    ctx.lineTo(s.x + s.w - 6, yy + 4);
+    ctx.stroke();
+  }
+  ctx.globalCompositeOperation = 'source-over';
+  // damage cracks
+  const dmg = 1 - clamp((s.hp ?? 1) / Math.max(1, s.maxHp ?? s.hp ?? 1), 0, 1);
+  if (dmg > 0.05) {
+    ctx.strokeStyle = 'rgba(5,10,14,0.85)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(s.x + 8, s.y + 10);
+    ctx.lineTo(s.x + s.w * 0.55, s.y + s.h * 0.45);
+    ctx.lineTo(s.x + 10, s.y + s.h * 0.75);
+    if (dmg > 0.5) {
+      ctx.moveTo(s.x + s.w - 6, s.y + 16);
+      ctx.lineTo(s.x + s.w * 0.4, s.y + s.h * 0.62);
+      ctx.lineTo(s.x + s.w - 8, s.y + s.h - 8);
+    }
+    ctx.stroke();
+  }
+  if (s.flash > 0) {
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.fillStyle = `rgba(200,250,255,${s.flash * 0.55})`;
+    ctx.fillRect(s.x - 4, s.y - 4, s.w + 8, s.h + 8);
+  }
+  ctx.restore();
+  void pal;
+}
+
 // ---------------------------------------------------------------- props
 
 export function drawDecor(ctx, room, time) {
@@ -790,8 +988,69 @@ export function drawDecor(ctx, room, time) {
       case 'roots': drawRoots(ctx, d.x, d.y, time, room.palette); break;
       case 'sarcophagus': drawSarcophagus(ctx, d.x, d.y, room.palette); break;
       case 'statue': drawStatue(ctx, d.x, d.y, room.palette); break;
+      case 'anvil': drawAnvil(ctx, d.x, d.y, room.palette); break;
+      case 'chain': drawChain(ctx, d.x, d.y, room.palette, time); break;
     }
   }
+}
+
+function drawAnvil(ctx, x, y, pal) {
+  ctx.save();
+  // iron anvil on an oak block
+  ctx.fillStyle = '#2a1c12';
+  ctx.fillRect(x - 16, y - 20, 32, 20);
+  ctx.strokeStyle = '#120c08';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(x - 16, y - 20, 32, 20);
+  ctx.fillStyle = '#2b3038';
+  ctx.beginPath();
+  ctx.moveTo(x - 24, y - 44);
+  ctx.lineTo(x + 20, y - 44);
+  ctx.lineTo(x + 30, y - 36);
+  ctx.lineTo(x + 12, y - 31);
+  ctx.lineTo(x + 8, y - 20);
+  ctx.lineTo(x - 10, y - 20);
+  ctx.lineTo(x - 14, y - 31);
+  ctx.lineTo(x - 24, y - 34);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = '#0c1014';
+  ctx.stroke();
+  ctx.fillStyle = 'rgba(255,160,90,0.55)';
+  ctx.fillRect(x - 20, y - 44, 38, 2.5);
+  ctx.fillStyle = 'rgba(220,230,240,0.22)';
+  ctx.fillRect(x - 22, y - 41, 30, 2);
+  ctx.restore();
+  void pal;
+}
+
+function drawChain(ctx, x, y, pal, time) {
+  ctx.save();
+  const sway = Math.sin(time * 0.9 + x * 0.01) * 0.05;
+  ctx.translate(x, y);
+  ctx.rotate(sway);
+  ctx.strokeStyle = '#1a1e22';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.lineTo(0, 96);
+  ctx.stroke();
+  for (let i = 0; i < 7; i++) {
+    const yy = 8 + i * 13;
+    ctx.strokeStyle = i % 2 ? '#4a5560' : '#333c44';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.ellipse(0, yy, i % 2 ? 4 : 2.2, 6, 0, 0, TAU);
+    ctx.stroke();
+  }
+  // hook at the end
+  ctx.strokeStyle = '#5a6670';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.arc(4, 104, 7, -0.4, Math.PI * 0.9);
+  ctx.stroke();
+  ctx.restore();
+  void pal;
 }
 
 export function drawTorch(ctx, x, y, time, pal) {
@@ -1588,6 +1847,7 @@ function drawReedsSilhouette(ctx, x, y, t) {
 export class Particles {
   constructor() {
     this.items = [];
+    this.density = 1;
   }
 
   spawn(o) {
@@ -1598,6 +1858,7 @@ export class Particles {
   }
 
   burst(x, y, count, opts = {}) {
+    count = Math.max(1, Math.round(count * (this.density ?? 1)));
     for (let i = 0; i < count; i++) {
       const a = opts.angle != null ? opts.angle + (Math.random() - 0.5) * (opts.spread ?? Math.PI * 2) : Math.random() * Math.PI * 2;
       const sp = (opts.speed ?? 120) * (0.4 + Math.random() * 0.8);
@@ -1631,6 +1892,7 @@ export class Particles {
       p.x += p.vx * dt;
       p.y += p.vy * dt;
       p.angle += p.spin * dt;
+      p.age = (p.age || 0) + dt;
     }
   }
 
@@ -1644,7 +1906,21 @@ export class Particles {
       ctx.globalAlpha = a;
       if (p.glow) ctx.globalCompositeOperation = 'lighter';
       ctx.fillStyle = p.color;
-      if (p.kind === 'spark') {
+      if (p.kind === 'ghost') {
+        // afterimage of the oath-keeper's dash
+        const st = p.state || {};
+        ctx.globalAlpha = a * 0.46;
+        drawViking(ctx, { x, y, facing: st.facing || 1, t: (st.t || 0) + p.age, state: 'dash', look: st.look });
+        if (p.color) {
+          ctx.globalCompositeOperation = 'lighter';
+          const g = ctx.createRadialGradient(x, y - 26, 2, x, y - 26, 42);
+          g.addColorStop(0, p.color);
+          g.addColorStop(1, 'rgba(0,0,0,0)');
+          ctx.fillStyle = g;
+          ctx.fillRect(x - 44, y - 72, 88, 92);
+        }
+        ctx.globalCompositeOperation = 'source-over';
+      } else if (p.kind === 'spark') {
         ctx.save();
         ctx.translate(x, y);
         ctx.rotate(Math.atan2(p.vy, p.vx));
@@ -1678,6 +1954,7 @@ export class Weather {
     this.wind = 0;
     this.windTarget = 0;
     this.gustT = 0;
+    this.density = 1;
   }
 
   setMode(mode) {
@@ -1688,14 +1965,14 @@ export class Weather {
     this.wind = 0;
     this.windTarget = 0;
     this.gustT = 0;
-    const n = mode === 'snow' ? 170 : mode === 'ash' ? 125 : mode === 'embers' ? 90 : 80;
+    const n = mode === 'snow' ? 170 : mode === 'ash' ? 125 : mode === 'embers' ? 90 : mode === 'bubbles' ? 74 : 80;
     for (let i = 0; i < n; i++) this.flakes.push(this.make(true));
   }
 
   make(anywhere) {
     return {
       x: Math.random() * W,
-      y: anywhere ? Math.random() * H : -10,
+      y: anywhere ? Math.random() * H : (this.mode === 'embers' || this.mode === 'bubbles') ? H + 10 : -10,
       vy: 0.4 + Math.random() * 1.4,
       vx: (Math.random() - 0.5) * 0.9,
       s: 0.6 + Math.random() * 1.8,
@@ -1715,7 +1992,7 @@ export class Weather {
     }
     this.intensity += (this.intensityTarget - this.intensity) * Math.min(1, dt * 0.6);
     this.wind += (this.windTarget - this.wind) * Math.min(1, dt * 0.5);
-    const mul = this.mode === 'embers' ? -1 : 1;
+    const mul = (this.mode === 'embers' || this.mode === 'bubbles') ? -1 : 1;
     const speedK = 0.7 + this.intensity * 0.45;
 
     for (const f of this.flakes) {
@@ -1733,17 +2010,23 @@ export class Weather {
   draw(ctx) {
     ctx.save();
     if (this.mode === 'foggy') return ctx.restore();
-    const color = this.mode === 'snow' ? '#e8f3fa' : this.mode === 'ash' ? '#c9b6a8' : this.mode === 'embers' ? '#ffb066' : '#cfe3d6';
-    const active = Math.min(this.flakes.length, Math.ceil(this.flakes.length * clamp(this.intensity, 0.45, 1.25)));
+    const color = this.mode === 'snow' ? '#e8f3fa' : this.mode === 'ash' ? '#c9b6a8' : this.mode === 'embers' ? '#ffb066' : this.mode === 'bubbles' ? '#aeeefa' : '#cfe3d6';
+    const active = Math.min(this.flakes.length, Math.ceil(this.flakes.length * clamp(this.intensity, 0.45, 1.25) * clamp(this.density ?? 1, 0, 1)));
     for (let i = 0; i < active; i++) {
       const f = this.flakes[i];
-      const flicker = this.mode === 'embers' ? 0.6 + Math.sin(this.t * 6 + f.ph) * 0.4 : 1 * clamp(0.6 + this.intensity * 0.5, 0.6, 1.1);
-      ctx.globalAlpha = f.a * flicker;
+      const flicker = this.mode === 'embers' || this.mode === 'bubbles' ? 0.6 + Math.sin(this.t * 6 + f.ph) * 0.4 : 1 * clamp(0.6 + this.intensity * 0.5, 0.6, 1.1);
+      ctx.globalAlpha = f.a * flicker * (this.mode === 'bubbles' ? 0.7 : 1);
       ctx.fillStyle = color;
       if (this.mode === 'embers') {
         ctx.globalCompositeOperation = 'lighter';
         ctx.fillRect(f.x, f.y, f.s, f.s * 1.6);
         ctx.globalCompositeOperation = 'source-over';
+      } else if (this.mode === 'bubbles') {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(f.x, f.y, f.s, 0, TAU);
+        ctx.stroke();
       } else {
         ctx.beginPath();
         ctx.arc(f.x, f.y, f.s, 0, TAU);

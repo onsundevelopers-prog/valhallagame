@@ -5,28 +5,30 @@ import { moveEntity, groundCheck, boxOf } from './world.js';
 import { Input } from './input.js';
 import { drawViking, drawSwoosh } from './actors.js';
 import { Audio } from './audio.js';
+import { damageTaken, playerIframes, diffOf } from './difficulty.js';
 
 const GRAV = 2100;
-const MAX_FALL = 920;
-const RUN = 218;
-const SPRINT = 266;
-const ACCEL = 2000;
-const AIR_ACCEL = 1300;
-const FRICTION = 2400;
-const JUMP = 668;
-const DOUBLE_JUMP = 610;
-const DASH_SPEED = 545;
+const MAX_FALL = 930;
+const RUN = 220;
+const SPRINT = 278;
+const ACCEL = 2150;
+const AIR_ACCEL = 1380;
+const FRICTION = 2650;
+const JUMP = 675;
+const DOUBLE_JUMP = 612;
+const DASH_SPEED = 550;
 const DASH_TIME = 0.19;
 const DASH_CD = 0.42;
 const AXE_SPEED = 430;
 const AXE_DMG = 13;
 const AXE_MAX = 2;
 const AXE_RECHARGE = 1.2;
+const NOVA_CD = 9;
 
 const ATTACKS = [
-  { dur: 0.34, active: [0.08, 0.2], reach: 48, height: 42, dmg: 10, lunge: 90, arc: 2.4 },
-  { dur: 0.36, active: [0.07, 0.19], reach: 52, height: 40, dmg: 11, lunge: 110, arc: 2.9 },
-  { dur: 0.52, active: [0.15, 0.32], reach: 62, height: 52, dmg: 19, lunge: 150, arc: 4.6 },
+  { dur: 0.32, active: [0.07, 0.19], reach: 50, height: 44, dmg: 10, lunge: 95, arc: 2.4 },
+  { dur: 0.34, active: [0.06, 0.18], reach: 54, height: 42, dmg: 11, lunge: 115, arc: 2.9 },
+  { dur: 0.5, active: [0.14, 0.3], reach: 64, height: 54, dmg: 19, lunge: 155, arc: 4.6 },
 ];
 
 export class Player {
@@ -46,6 +48,7 @@ export class Player {
     this.onGround = true;
     this.coyote = 0;
     this.jumpBuffer = 0;
+    this.atkBuffer = 0;
     this.jumpsLeft = 2;
     this.dashT = 0;
     this.dashCd = 0;
@@ -66,6 +69,10 @@ export class Player {
     this.deathT = 0;
     this.healT = 0;
     this.healed = false;
+    this.throwT = 0;
+    this.novaT = 0;
+    this.novaCd = 0;
+    this.interactT = 0;
     this.oath = 0;
     this.flash = 0;
     this.hp = this.hpMax ?? 6;
@@ -77,8 +84,8 @@ export class Player {
     this.sprintDir = 0;
     this.lastTapDir = 0;
     this.lastTapT = -10;
-    this.axes = AXE_MAX;
-    this.axeMax = AXE_MAX;
+    this.axes = this.axeMax ?? AXE_MAX;
+    this.axeMax = this.axeMax ?? AXE_MAX;
     this.axeRecharge = 0;
     this.axe = null;
   }
@@ -101,12 +108,17 @@ export class Player {
     this.comboWindow = Math.max(0, this.comboWindow - dt);
     this.dashCd = Math.max(0, this.dashCd - dt);
     this.atkCd = Math.max(0, (this.atkCd || 0) - dt);
+    this.atkBuffer = Math.max(0, this.atkBuffer - dt);
+    this.throwT = Math.max(0, this.throwT - dt);
+    this.novaT = Math.max(0, this.novaT - dt);
+    this.novaCd = Math.max(0, this.novaCd - dt);
+    this.interactT = Math.max(0, this.interactT - dt);
     this.oath = clamp(1 - this.hp / Math.max(1, this.hpMax), 0, 1);
 
     if (this.dead) {
       this.deathT += dt;
       this.vy = Math.min(this.vy + GRAV * dt, MAX_FALL);
-      moveEntity(this, dt, game.room, game.gates);
+      moveEntity(this, dt, game.room, game.blockers());
       return;
     }
 
@@ -115,8 +127,9 @@ export class Player {
       return;
     }
 
-    // --- horizontal intent
+    // --- horizontal intent (keyboard, analog touch stick and gamepad)
     const move = inp.axisX();
+    const moving = Math.abs(move) > 0.18;
     const attacking = this.atk && this.atk !== 'air';
 
     if (this.healT > 0) {
@@ -124,43 +137,47 @@ export class Player {
       this.vx = approach(this.vx, 0, FRICTION * dt);
       if (!this.healed && this.healT < 0.42) {
         this.healed = true;
-        const mend = game.studyBonuses?.heal ?? 2;
+        const mend = (game.studyBonuses?.heal ?? 2) + diffOf(game).healBonus;
         this.hp = Math.min(this.hpMax, this.hp + mend);
         this.mead -= 1;
-        game.onHeal();
+        game.healGlow(this);
       }
       if (this.healT <= 0) this.state = 'idle';
     } else {
-      if (move !== 0) {
-        this.facing = move;
-        // Double-tap a direction on the ground to break into a long stride.
-        const tapped = (move > 0 && inp.justPressed('right')) || (move < 0 && inp.justPressed('left'));
-        if (tapped) {
-          if (this.onGround && this.lastTapDir === move && this.animT - this.lastTapT < 0.3) this.sprintDir = move;
-          this.lastTapDir = move;
+      if (moving) {
+        const dir = move > 0 ? 1 : -1;
+        this.facing = dir;
+        // Double-tap a direction on the ground (or hold Sprint) for a long stride.
+        const tapped = (dir > 0 && inp.justPressed('right')) || (dir < 0 && inp.justPressed('left'));
+        if (tapped && Math.abs(move) > 0.7) {
+          if (this.onGround && this.lastTapDir === dir && this.animT - this.lastTapT < 0.3) this.sprintDir = dir;
+          this.lastTapDir = dir;
           this.lastTapT = this.animT;
         }
-        if (this.sprintDir !== 0 && this.sprintDir !== move) this.sprintDir = 0;
-        const sprinting = this.sprintDir === move && this.onGround;
+        if (this.sprintDir !== 0 && (this.sprintDir !== dir || !this.onGround)) this.sprintDir = 0;
+        const heldSprint = inp.wantsSprint() && Math.abs(move) > 0.45;
+        const sprinting = this.onGround && (heldSprint || this.sprintDir === dir);
         const max = sprinting ? SPRINT : RUN;
-        const control = attacking ? 0.22 : 1;
+        const control = attacking ? 0.3 : 1;
         const accel = (this.onGround ? ACCEL : AIR_ACCEL) * control;
-        this.vx = approach(this.vx, move * max * (attacking ? 0.55 : 1), accel * dt);
+        const target = move * max * (attacking ? 0.6 : 1);
+        this.vx = approach(this.vx, target, accel * dt * Math.max(0.55, Math.abs(move)));
         if (this.onGround && !attacking) {
-          this.stepT += dt * (sprinting ? 1.35 : 1);
-          if (this.stepT > 0.28) {
+          this.stepT += dt * (sprinting ? 1.4 : 1);
+          if (this.stepT > (sprinting ? 0.23 : 0.28)) {
             this.stepT = 0;
             game.footstep(this);
           }
         }
       } else {
         this.sprintDir = 0;
-        this.vx = approach(this.vx, 0, (this.onGround ? FRICTION : FRICTION * 0.35) * dt);
+        this.vx = approach(this.vx, 0, (this.onGround ? FRICTION : FRICTION * 0.4) * dt);
+        if (this.onGround && Math.abs(this.vx) < 5) this.vx = 0;
       }
     }
 
-    // --- jump
-    if (inp.justPressed('jump')) this.jumpBuffer = 0.12;
+    // --- jump (with input buffer, coyote time and variable height)
+    if (inp.justPressed('jump')) this.jumpBuffer = 0.13;
     else this.jumpBuffer = Math.max(0, this.jumpBuffer - dt);
     if (this.onGround) {
       this.coyote = 0.1;
@@ -168,6 +185,7 @@ export class Player {
       this.airDash = true;
     } else {
       this.coyote = Math.max(0, this.coyote - dt);
+      // jump buffered just before touching the ground still works
     }
 
     if (this.jumpBuffer > 0 && this.healT <= 0) {
@@ -190,13 +208,15 @@ export class Player {
     }
     if (inp.justReleased('jump') && this.vy < -120) this.vy *= 0.45;
 
-    // --- dash
-    if (inp.justPressed('dash') && game.hasDash && this.dashCd <= 0 && (this.onGround || this.airDash) && !attacking) {
+    // --- dash (cancels attack recovery and heals: responsive dodging)
+    if (inp.justPressed('dash') && game.hasDash && this.dashCd <= 0 && (this.onGround || this.airDash)) {
       this.startDash(game);
     }
 
-    // --- attacks
-    if (inp.justPressed('attack') && !this.atk && this.healT <= 0 && this.dashT <= 0) {
+    // --- attacks (buffered and chained)
+    if (inp.justPressed('attack')) this.atkBuffer = 0.14;
+    if (this.atkBuffer > 0 && !this.atk && this.healT <= 0 && this.dashT <= 0) {
+      this.atkBuffer = 0;
       this.startAttack(game);
     }
 
@@ -210,10 +230,18 @@ export class Player {
       game.healGlow(this);
     }
 
+    // --- Rune Nova (shop ability)
+    if (inp.justPressed('special') && game.hasNova && this.novaCd <= 0 && this.healT <= 0 && this.dashT <= 0) {
+      this.startNova(game);
+    }
+
     // --- thrown axe
     if (inp.justPressed('throw') && !this.axe && this.axes > 0 && this.healT <= 0 && this.dashT <= 0) {
       this.throwAxe(game);
     }
+    // --- small interaction gesture (does not block movement)
+    if (inp.justPressed('interact') && (game.nearInteract || game.dialogueOpen || game.loreOpen)) this.interactT = 0.26;
+
     if (this.axes < this.axeMax && !this.axe) {
       this.axeRecharge -= dt;
       if (this.axeRecharge <= 0) {
@@ -248,8 +276,8 @@ export class Player {
     this.vy = Math.min(this.vy + GRAV * dt, MAX_FALL);
 
     const wasAir = !this.onGround;
-    const r = moveEntity(this, dt, game.room, game.gates);
-    this.onGround = r.grounded || groundCheck(this, game.room, game.gates);
+    const r = moveEntity(this, dt, game.room, game.blockers());
+    this.onGround = r.grounded || groundCheck(this, game.room, game.blockers());
     if (r.grounded) {
       this.vy = 0;
       if (wasAir) {
@@ -275,9 +303,10 @@ export class Player {
   throwAxe(game) {
     this.axes -= 1;
     this.axeRecharge = AXE_RECHARGE * (game.studyBonuses?.axeRechargeMul ?? 1);
+    this.throwT = 0.24;
     this.axe = {
-      x: this.x + this.facing * 12,
-      y: this.y - 26,
+      x: this.x + this.facing * 14,
+      y: this.y - 30,
       vx: this.facing * AXE_SPEED,
       vy: -40,
       spin: 0,
@@ -286,7 +315,19 @@ export class Player {
       sid: ++game.swingId,
     };
     Audio.play('axe');
-    game.puff(this.x + this.facing * 10, this.y - 26, 5, 0.4);
+    game.puff(this.x + this.facing * 10, this.y - 28, 5, 0.4);
+  }
+
+  startNova(game) {
+    this.atk = null;
+    this.healT = 0;
+    this.novaT = 0.38;
+    const mul = (game.studyBonuses?.novaCdMul ?? 1);
+    this.novaCd = NOVA_CD * mul;
+    this.iframes = Math.max(this.iframes, 0.55);
+    this.vx = 0;
+    Audio.play('nova');
+    game.runeNova(this);
   }
 
   updateAxe(dt, game) {
@@ -299,7 +340,7 @@ export class Player {
       a.x += a.vx * dt;
       a.y += a.vy * dt;
       const box = { x: a.x - 10, y: a.y - 10, w: 20, h: 20 };
-      for (const r of game.room.solids) {
+      for (const r of game.room.solids.concat(game.blockers())) {
         if (r.kind === 'ledge') continue;
         if (box.x < r.x + r.w && box.x + box.w > r.x && box.y < r.y + r.h && box.y + box.h > r.y) {
           a.phase = 'return';
@@ -331,6 +372,7 @@ export class Player {
     this.iframes = Math.max(this.iframes, DASH_TIME + 0.06);
     if (!this.onGround) this.airDash = false;
     this.atk = null;
+    this.atkIndex = 0;
     this.healT = 0;
     this.vx = this.facing * DASH_SPEED;
     this.vy = 0;
@@ -345,7 +387,7 @@ export class Player {
     this.x += this.vx * dt;
     // simple wall stop
     const box = this.box();
-    for (const r of game.room.solids.concat(game.gates)) {
+    for (const r of game.room.solids.concat(game.blockers())) {
       if (r.kind === 'ledge') continue;
       if (
         box.x < r.x + r.w && box.x + box.w > r.x &&
@@ -359,13 +401,13 @@ export class Player {
     }
     if (game.frame % 2 === 0) game.dashGhost(this);
     if (this.dashT <= 0) {
-      this.vx = this.facing * RUN * 0.55;
+      this.vx = this.facing * RUN * 0.6;
       this.dashT = 0;
     }
     this.state = 'dash';
     this.stateT = 0;
-    const r = moveEntity(this, 0, game.room, game.gates);
-    this.onGround = groundCheck(this, game.room, game.gates);
+    moveEntity(this, 0, game.room, game.blockers());
+    this.onGround = groundCheck(this, game.room, game.blockers());
     if (game.checkHazards()) return;
   }
 
@@ -374,11 +416,12 @@ export class Player {
     this.comboIndex = next;
     this.atkIndex = next - 1;
     this.atk = 'ground';
-    this.comboWindow = ATTACKS[next - 1].dur + 0.22;
+    this.comboWindow = ATTACKS[next - 1].dur + 0.24;
     this.stateT = 0;
+    this.throwT = 0;
     this.hitSet.clear();
     const def = ATTACKS[next - 1];
-    this.vx = this.facing * def.lunge * 0.5;
+    this.vx = this.facing * def.lunge * 0.6;
     if (!this.onGround) this.vx *= 0.5;
     Audio.play(next === 3 ? 'swingHeavy' : next === 2 ? 'swing2' : 'swing');
     game.swingFx(this, next);
@@ -393,13 +436,19 @@ export class Player {
       this.state = 'heal';
     } else if (this.dashT > 0) {
       this.state = 'dash';
+    } else if (this.novaT > 0) {
+      this.state = 'nova';
     } else if (this.atk) {
       this.state = 'attack' + this.comboIndex;
+    } else if (this.throwT > 0) {
+      this.state = 'throw';
+    } else if (this.interactT > 0) {
+      this.state = 'interact';
     } else if (this.landT > 0) {
       this.state = 'land';
     } else if (!this.onGround) {
       this.state = this.vy < -40 ? 'jump' : 'fall';
-    } else if (Math.abs(this.vx) > SPRINT - 12) {
+    } else if (Math.abs(this.vx) > SPRINT - 14) {
       this.state = 'sprint';
     } else if (Math.abs(this.vx) > 168) {
       this.state = 'run';
@@ -412,19 +461,22 @@ export class Player {
 
   hurt(amount, srcX, game) {
     if (this.dead || this.iframes > 0) return false;
-    this.hp -= amount;
-    this.iframes = 1.05;
+    const dmg = damageTaken(amount, game);
+    this.hp -= dmg;
+    this.iframes = playerIframes(game);
     this.hurtT = 0.34;
     this.flash = 1;
     this.healT = 0;
+    this.novaT = 0;
     this.atk = null;
+    this.throwT = 0;
     const dir = this.x < srcX ? -1 : 1;
-    this.vx = dir * 180;
-    this.vy = -220;
+    this.vx = dir * 185;
+    this.vy = -225;
     this.state = 'hurt';
     this.stateT = 0;
     Audio.play('hurt');
-    game.onPlayerHurt(amount);
+    game.onPlayerHurt(dmg);
     if (this.hp <= 0) {
       this.hp = 0;
       this.die(game);
@@ -459,10 +511,11 @@ export class Player {
       ctx.globalAlpha = shadowA;
       ctx.fillStyle = '#04070a';
       ctx.beginPath();
-      ctx.ellipse(this.x, groundY - 2, 17 - drop * 0.03, 4.5 - drop * 0.01, 0, 0, Math.PI * 2);
+      ctx.ellipse(this.x, groundY - 2, 18 - drop * 0.03, 4.6 - drop * 0.01, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
     }
+    const look = game.playerLook || { skin: 'default', axe: 'steel' };
     const o = {
       x: this.x,
       y: this.y,
@@ -470,15 +523,18 @@ export class Player {
       state: this.state,
       t: this.animT,
       runPhase: this.runPhase,
-      atkP: this.atkP,
+      atkP: this.state === 'nova' ? clamp(1 - this.novaT / 0.38, 0, 1)
+        : this.state === 'throw' ? clamp(1 - this.throwT / 0.24, 0, 1)
+        : this.atkP,
       landT: this.landT,
       hurtT: this.hurtT,
       flash: this.flash,
       oath: this.oath,
       deathT: this.dead ? this.deathT : 0,
+      look,
     };
     if (this.iframes > 0 && !this.dead && this.dashT <= 0 && Math.sin(this.animT * 40) > 0.2) {
-      ctx.globalAlpha = 0.55;
+      ctx.globalAlpha = 0.58;
     }
     drawViking(ctx, o);
     ctx.globalAlpha = 1;
@@ -490,12 +546,13 @@ export class Player {
       if (t > def.active[0] * 0.7 && t < def.active[1] + 0.08) {
         const k = (t - def.active[0]) / Math.max(0.01, def.active[1] - def.active[0]);
         const alpha = clamp(1 - Math.abs(k - 0.5) * 1.4, 0, 1);
-        const y = this.y - 30;
+        const y = this.y - 32;
         let ang = 0;
         if (this.comboIndex === 1) ang = lerp(-2.2, 0.7, k);
         else if (this.comboIndex === 2) ang = lerp(1.5, -1.7, k);
         else ang = -0.8 + k * TAU * 1.2;
-        drawSwoosh(ctx, this.x + this.facing * 6, y, this.facing > 0 ? ang : Math.PI - ang, def.arc * 0.5, def.reach * 0.95, alpha);
+        const col = look.axe === 'rune' ? '#9fe8ff' : look.axe === 'gilded' ? '#ffe2a0' : '#cfe9f5';
+        drawSwoosh(ctx, this.x + this.facing * 6, y, this.facing > 0 ? ang : Math.PI - ang, def.arc * 0.5, def.reach * 0.95, alpha, col);
       }
     }
   }

@@ -179,6 +179,9 @@ export class AudioEngine {
       hall: { freq: 170, q: 0.45, gain: 0.085 },
       stair: { freq: 760, q: 0.95, gain: 0.13 },
       root: { freq: 130, q: 0.75, gain: 0.13 },
+      grotto: { freq: 290, q: 1.4, gain: 0.12 },
+      forge: { freq: 240, q: 0.6, gain: 0.1 },
+      vault: { freq: 150, q: 0.8, gain: 0.085 },
     };
     const t = table[region] || table.strand;
     this.ambRegion = region;
@@ -247,6 +250,9 @@ export class AudioEngine {
       hall: { root: 41, scale: [0, 2, 4, 5, 7, 9, 10], cutoff: 460 },
       stair: { root: 48, scale: [0, 2, 3, 7, 8, 10, 12], cutoff: 620 },
       root: { root: 38, scale: [0, 1, 3, 4, 6, 8, 10], cutoff: 260 },
+      grotto: { root: 45, scale: [0, 2, 5, 7, 9, 10, 12], cutoff: 330 },
+      forge: { root: 40, scale: [0, 1, 3, 5, 6, 8, 10], cutoff: 420 },
+      vault: { root: 36, scale: [0, 1, 3, 6, 8, 10, 12], cutoff: 230 },
     };
     const t = table[region] || table.strand;
     this.region = region;
@@ -333,6 +339,21 @@ export class AudioEngine {
         this.blip(54, 'sine', 0.42, 0.11, 32, false, bus, t);
         this.blip(46, 'sine', 0.5, 0.075, 28, false, bus, t + 0.34);
         if (r < 0.4) this.noise(1.6, 'bandpass', 320, 1.5, 0.05, 180, t + 0.8, bus);
+        break;
+      case 'grotto':
+        if (r < 0.6) this.blip(620 + Math.random() * 380, 'sine', 0.2, 0.055, 1200, true, bus, t + 0.1);
+        else this.noise(2.6, 'bandpass', 300, 1.6, 0.075, 200, t, bus);
+        break;
+      case 'forge':
+        if (r < 0.5) this.noise(0.06, 'highpass', 2600 + Math.random() * 900, 2.5, 0.07, null, t + (Math.random() < 0.5 ? 0.09 : 0), bus);
+        else this.noise(2.8, 'lowpass', 180, 0.7, 0.085, 140, t, bus);
+        if (r < 0.25) this.blip(110, 'triangle', 0.35, 0.05, 70, false, bus, t + 0.5);
+        break;
+      case 'vault':
+        if (r < 0.55) {
+          this.blip(72, 'sine', 0.7, 0.09, 38, false, bus, t);
+          this.blip(108, 'sine', 0.5, 0.045, 60, true, bus, t + 0.3);
+        } else this.noise(3.4, 'lowpass', 210, 0.8, 0.065, 130, t, bus);
         break;
       default:
         break;
@@ -669,6 +690,27 @@ export class AudioEngine {
       case 'wake':
         this.noise(1.3, 'bandpass', 260, 0.7, 0.12, 900);
         this.blip(70, 'sawtooth', 1.4, 0.12, 96, true);
+        break;
+      case 'nova':
+        this.blip(120, 'sawtooth', 0.5, 0.16, 40, true);
+        [0, 7, 12, 19, 24].forEach((n, i) => setTimeout(() => this.blip(NOTE(64 + n), 'sine', 0.8, 0.07, null, true), i * 45));
+        this.noise(0.7, 'bandpass', 900, 1.6, 0.18, 260);
+        break;
+      case 'shard':
+        [0, 5, 12].forEach((n, i) => setTimeout(() => this.blip(NOTE(79 + n), 'triangle', 0.26, 0.055, null, true), i * 55));
+        break;
+      case 'sealBreak':
+        this.noise(0.55, 'highpass', 1800, 1.2, 0.16, 500);
+        this.blip(520, 'triangle', 0.4, 0.1, 90);
+        this.blip(160, 'sine', 0.5, 0.14, 60);
+        break;
+      case 'checkpoint':
+        [0, 4, 7, 12].forEach((n, i) => setTimeout(() => this.blip(NOTE(60 + n), 'triangle', 0.7, 0.075, null, true), i * 95));
+        this.noise(0.6, 'bandpass', 1200, 2, 0.05, 2400);
+        break;
+      case 'burn':
+        this.noise(0.4, 'bandpass', 1100, 0.7, 0.16, 260);
+        this.blip(240, 'sawtooth', 0.22, 0.08, 90);
         break;
     }
   }

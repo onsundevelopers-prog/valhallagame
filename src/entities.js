@@ -2,14 +2,17 @@
 
 import { aabb, clamp, sign, rand, pick, TAU, rgba, hash } from './core.js';
 import { moveEntity, groundCheck, boxOf, hasLineOfSight } from './world.js';
-import { drawDraugr, drawWolf, drawWisp, drawRootling } from './actors.js';
+import { drawDraugr, drawWolf, drawWisp, drawRootling, drawBrine, drawEmber } from './actors.js';
 import { Audio } from './audio.js';
+import { diffOf, enemyHp, enemyCooldown } from './difficulty.js';
 
 const STATS = {
   draugr: { hp: 34, w: 24, h: 42, speed: 46, touch: 1, name: 'Draugr' },
   wolf: { hp: 26, w: 40, h: 34, speed: 74, touch: 1, name: 'Hrímwulf' },
   wisp: { hp: 20, w: 26, h: 34, speed: 34, touch: 1, name: 'Vættr' },
   rootling: { hp: 16, w: 22, h: 20, speed: 96, touch: 1, name: 'Rootling' },
+  brine: { hp: 24, w: 38, h: 30, speed: 38, touch: 1, name: 'Brine-Spitter' },
+  ember: { hp: 18, w: 30, h: 26, speed: 118, touch: 1, name: 'Cinderwing' },
 };
 
 export class Enemy {
@@ -46,23 +49,44 @@ export class Enemy {
     this.spawnT = 0.45;
     this.alertT = 0;
     this.onGround = true;
+    this.tellK = 1;
+    this.cdK = 1;
+    this.aggroK = 1;
+    this._scaled = false;
+    this.showHp = 0;
+    this.diving = false;
   }
 
   update(dt, game) {
+    if (!this._scaled) {
+      this._scaled = true;
+      const d = diffOf(game);
+      this.maxHp = enemyHp(this.maxHp, game);
+      this.hp = this.maxHp;
+      this.speed *= d.enemySpeed;
+      this.tellK = d.enemyTell;
+      this.cdK = d.enemyCd;
+      this.aggroK = d.enemyAggro;
+    }
     this.t += dt;
     this.stateT += dt;
     this.flash = Math.max(0, this.flash - dt * 5);
+    this.showHp = Math.max(0, this.showHp - dt);
     if (this.spawnT > 0) {
       this.spawnT -= dt;
+      if (this.type === 'ember') {
+        this.y += Math.sin(this.t * 8) * 0.4;
+        return;
+      }
       this.vy += 1400 * dt;
-      const r = moveEntity(this, dt, game.room, game.gates);
-      this.onGround = r.grounded || groundCheck(this, game.room, game.gates);
+      const r = moveEntity(this, dt, game.room, game.blockers());
+      this.onGround = r.grounded || groundCheck(this, game.room, game.blockers());
       return;
     }
     if (this.dead) {
       this.deathT += dt;
       this.vy += 1400 * dt;
-      moveEntity(this, dt, game.room, game.gates);
+      moveEntity(this, dt, game.room, game.blockers());
       return;
     }
     const p = game.player;
@@ -72,19 +96,24 @@ export class Enemy {
     const distY = Math.abs(dy);
     this.facing = dx > 0 ? 1 : -1;
 
-    if (!this.aggro && distX < 300 && distY < 160 && !p.dead) {
+    if (!this.aggro && distX < 300 * this.aggroK && distY < 160 && !p.dead) {
       this.aggro = true;
       this.state = 'alert';
       this.stateT = 0;
       this.alertT = 0.35;
     }
 
+    if (this.type === 'ember') {
+      this.updateEmber(dt, game, p, dx, dy);
+      return;
+    }
     if (this.type === 'wisp') this.updateWisp(dt, game, p, dx, dy);
     else if (this.type === 'wolf') this.updateWolf(dt, game, p, distX, distY);
+    else if (this.type === 'brine') this.updateBrine(dt, game, p, distX, distY);
     else this.updateDraugr(dt, game, p, distX, distY);
 
     this.vy = Math.min(this.vy + 1700 * dt, 900);
-    const r = moveEntity(this, dt, game.room, game.gates);
+    const r = moveEntity(this, dt, game.room, game.blockers());
     this.onGround = r.grounded || (this.grounded && this.vy >= 0);
     this.grounded = r.grounded;
     if (r.grounded) this.vy = 0;
@@ -138,7 +167,7 @@ export class Enemy {
       this.walkPhase += Math.abs(this.vx) * dt * 0.12;
     } else if (this.state === 'windup') {
       this.vx = 0;
-      if (this.stateT > 0.42) {
+      if (this.stateT > 0.42 * this.tellK) {
         this.state = 'attack';
         this.stateT = 0;
         this.atkP = 0;
@@ -162,7 +191,7 @@ export class Enemy {
       if (this.stateT > 0.5) {
         this.state = 'recover';
         this.stateT = 0;
-        this.atkCd = rand(0.5, 1.0);
+        this.atkCd = rand(0.5, 1.0) * this.cdK;
       }
     } else if (this.state === 'recover') {
       this.vx = 0;
@@ -195,13 +224,13 @@ export class Enemy {
         for (const r of game.room.solids) if (aabb(probe, r)) { below = true; break; }
         if (!below) this.vx = 0;
       }
-      if (this.atkCd <= 0 && distX < 190 && distY < 70) {
+      if (this.atkCd <= 0 && distX < 190 * this.aggroK && distY < 70) {
         this.state = 'windup';
         this.stateT = 0;
       }
     } else if (this.state === 'windup') {
       this.vx = 0;
-      if (this.stateT > 0.42) {
+      if (this.stateT > 0.42 * this.tellK) {
         this.state = 'lunge';
         this.stateT = 0;
         this.vx = this.facing * 460;
@@ -218,7 +247,7 @@ export class Enemy {
         this.state = 'recover';
         this.stateT = 0;
         this.vx = 0;
-        this.atkCd = rand(0.9, 1.5);
+        this.atkCd = rand(0.9, 1.5) * this.cdK;
       }
     } else if (this.state === 'recover') {
       this.vx *= 0.9;
@@ -249,16 +278,16 @@ export class Enemy {
     this.vy = clamp((targetY - this.y) * 2.2, -90, 90);
     if (this.state === 'windup') {
       this.vx *= 0.2;
-      if (this.stateT > 0.55) {
+      if (this.stateT > 0.55 * this.tellK) {
         const speed = 240;
         const ang = Math.atan2(p.y - 18 - (this.y - 18), p.x - this.x);
         game.projectiles.push(new Projectile(this.x, this.y - 18, Math.cos(ang) * speed, Math.sin(ang) * speed, 'rune', 1));
         this.state = 'idle';
         this.stateT = 0;
-        this.atkCd = rand(1.6, 2.6);
+        this.atkCd = rand(1.6, 2.6) * this.cdK;
         Audio.play('blip');
       }
-    } else if (this.aggro && this.atkCd <= 0 && Math.hypot(dx, dy) < 460) {
+    } else if (this.aggro && this.atkCd <= 0 && Math.hypot(dx, dy) < 460 * this.aggroK) {
       this.state = 'windup';
       this.stateT = 0;
       this.vx = 0;
@@ -270,20 +299,149 @@ export class Enemy {
     if (this.dead) return;
     this.hp -= dmg;
     this.flash = 1;
-    this.vx = dir * 120;
-    this.vy = -60;
+    this.showHp = 2.4;
+    this.vx = dir * (this.type === 'brine' ? 60 : this.type === 'ember' ? 150 : 120);
+    if (this.type !== 'ember') this.vy = -60;
     this.aggro = true;
     if (this.hp <= 0) {
       this.dead = true;
       this.deathT = 0;
       this.state = 'dead';
+      this.vy = this.type === 'ember' ? 40 : this.vy;
       Audio.play(this.type === 'wisp' ? 'barrier' : 'hit');
       game.onEnemyKilled(this);
     } else {
-      this.state = this.type === 'wisp' ? 'idle' : 'recover';
+      this.state = this.type === 'wisp' ? 'idle' : this.type === 'ember' ? 'recover' : 'recover';
       this.stateT = 0;
-      this.atkCd = 0.5;
+      this.atkCd = 0.5 * this.cdK;
     }
+  }
+
+  // Brine-Spitter: a slow armoured tide-crab that lobs biting salt spittle.
+  updateBrine(dt, game, p, distX, distY) {
+    if (this.state === 'alert') {
+      this.alertT -= dt;
+      this.vx = 0;
+      if (this.alertT <= 0) { this.state = 'chase'; this.stateT = 0; }
+      return;
+    }
+    if (this.state === 'windup') {
+      this.vx = 0;
+      if (this.stateT > 0.62 * this.tellK) {
+        this.state = 'attack';
+        this.stateT = 0;
+        this.didHit = false;
+        const dir = this.facing;
+        const vx = dir * 250;
+        const tFlight = 0.85;
+        const vy = (p.y - 16 - (this.y - 22) - 0.5 * 480 * tFlight * tFlight) / tFlight;
+        game.projectiles.push(new Projectile(this.x + dir * 22, this.y - 22, vx, vy, 'bubble', 1, {
+          gravity: 480, radius: 8, life: 3.2, color: '#8fe9ff',
+        }));
+        Audio.play('blip');
+      }
+      return;
+    }
+    if (this.state === 'attack') {
+      this.vx *= 0.85;
+      if (this.stateT > 0.28) { this.state = 'chase'; this.stateT = 0; }
+      return;
+    }
+    if (this.state === 'recover') {
+      this.vx = 0;
+      if (this.stateT > 0.32) { this.state = 'chase'; this.stateT = 0; }
+      return;
+    }
+    if (this.state === 'chase') {
+      if (distX > 210) this.vx = this.facing * this.speed;
+      else this.vx = 0;
+      // never scuttle off a ledge
+      if (this.onGround && this.vx !== 0) {
+        const probe = { x: this.x + this.facing * (this.w / 2 + 9) - 7, y: this.y + 4, w: 14, h: 42 };
+        let below = false;
+        for (const r of game.room.solids) if (aabb(probe, r)) { below = true; break; }
+        if (!below) this.vx = 0;
+      }
+      this.walkPhase += Math.abs(this.vx) * dt * 0.2;
+      if (this.atkCd <= 0 && distX < 360 * this.aggroK && distY < 160) {
+        this.state = 'windup';
+        this.stateT = 0;
+        this.vx = 0;
+      }
+    } else {
+      this.vx = 0;
+      this.walkPhase += dt * 1.2;
+    }
+    this.atkCd = Math.max(0, this.atkCd - dt);
+  }
+
+  // Cinderwing: a hovering forge-bat that folds its wings and dives.
+  updateEmber(dt, game, p, dx, dy) {
+    const room = game.room;
+    this.atkCd = Math.max(0, this.atkCd - dt);
+    if (this.spawnT <= 0 && this.dead) {
+      this.deathT += dt;
+      this.vy += 700 * dt;
+      this.y = Math.min(room.h + 60, this.y + this.vy * dt);
+      this.x += this.vx * dt;
+      this.vx *= 0.96;
+      return;
+    }
+    if (this.state === 'alert') {
+      this.alertT -= dt;
+      if (this.alertT <= 0) { this.state = 'hover'; this.stateT = 0; }
+      return;
+    }
+    const hoverY = this.homeY - 30 + Math.sin(this.t * 2.6 + this.seed) * 12;
+    if (this.state === 'windup') {
+      this.vx *= 0.8;
+      this.vy *= 0.8;
+      if (this.stateT > 0.46 * this.tellK) {
+        this.state = 'lunge';
+        this.stateT = 0;
+        const ang = Math.atan2(p.y - 20 - this.y, p.x - this.x);
+        const sp = 300 * diffOf(game).enemySpeed;
+        this.vx = Math.cos(ang) * sp;
+        this.vy = Math.sin(ang) * sp;
+        this.didHit = false;
+        Audio.play('swing');
+      }
+    } else if (this.state === 'lunge') {
+      this.x += this.vx * dt;
+      this.y += this.vy * dt;
+      this.walkPhase = (this.walkPhase || 0) + dt * 6;
+      if (!this.didHit && !p.dead && aabb(boxOf(p), boxOf(this))) {
+        p.hurt(this.touch, this.x, game);
+        this.didHit = true;
+      }
+      if (this.stateT > 0.34) {
+        this.state = 'recover';
+        this.stateT = 0;
+        this.atkCd = rand(1.5, 2.3) * this.cdK;
+      }
+    } else if (this.state === 'recover') {
+      this.vx *= 0.9;
+      this.vy *= 0.9;
+      if (this.stateT > 0.55) { this.state = 'hover'; this.stateT = 0; }
+    } else {
+      // hover and circle toward the player, keeping a little height
+      const wantX = p.x - this.facing * 70;
+      const wantY = (this.aggro && !p.dead ? Math.min(hoverY, p.y - 70) : hoverY);
+      const tx = this.aggro ? wantX : this.homeX;
+      const ty = this.aggro ? Math.max(70, Math.min(room.h - 60, wantY)) : hoverY;
+      this.vx = clamp((tx - this.x) * 2.0, -this.speed, this.speed);
+      this.vy = clamp((ty - this.y) * 2.4, -this.speed, this.speed);
+      this.x += this.vx * dt;
+      this.y += this.vy * dt;
+      this.walkPhase = (this.walkPhase || 0) + dt * 4;
+      if (this.aggro && !p.dead && this.atkCd <= 0 && Math.hypot(dx, dy) < 330 * this.aggroK && this.stateT > 0.3) {
+        this.state = 'windup';
+        this.stateT = 0;
+      }
+    }
+    // keep flyers inside the room
+    this.x = clamp(this.x, 44, room.w - 44);
+    this.y = clamp(this.y, 54, room.h - 40);
   }
 
   draw(ctx) {
@@ -297,6 +455,19 @@ export class Enemy {
       return;
     }
     this.drawSelf(ctx);
+    if (this.showHp > 0 && !this.dead && this.hp < this.maxHp) {
+      const w = Math.max(26, this.w);
+      const x = this.x - w / 2;
+      const y = this.y - (this.type === 'ember' ? 0 : this.h) - 14;
+      const a = clamp(this.showHp / 0.5, 0, 1);
+      ctx.save();
+      ctx.globalAlpha = a;
+      ctx.fillStyle = 'rgba(5,8,12,0.78)';
+      ctx.fillRect(x - 1, y - 1, w + 2, 5);
+      ctx.fillStyle = this.type === 'brine' ? '#7fe6f2' : this.type === 'ember' ? '#ffb066' : '#e88a7a';
+      ctx.fillRect(x, y, w * clamp(this.hp / this.maxHp, 0, 1), 3);
+      ctx.restore();
+    }
   }
 
   drawSelf(ctx) {
@@ -308,6 +479,8 @@ export class Enemy {
     if (this.type === 'wolf') drawWolf(ctx, o);
     else if (this.type === 'wisp') drawWisp(ctx, o);
     else if (this.type === 'rootling') drawRootling(ctx, o);
+    else if (this.type === 'brine') drawBrine(ctx, o);
+    else if (this.type === 'ember') drawEmber(ctx, o);
     else drawDraugr(ctx, o);
   }
 }

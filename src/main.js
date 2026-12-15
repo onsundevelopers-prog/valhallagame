@@ -7,10 +7,14 @@ import { Input } from './input.js';
 import { Audio } from './audio.js';
 import { Cinematics } from './cinematic.js';
 import { StudyScreen } from './study.js';
+import { ShopScreen, loadProfile, saveProfile, defaultProfile } from './shop.js';
+import { Touch } from './touch.js';
+import { DIFFICULTIES } from './difficulty.js';
+import { keyLabel, REMAP_ACTIONS } from './input.js';
 import {
   drawTitle, drawHUD, drawBanner, drawMessage, drawInteractPrompt, drawLore, drawDialogue,
-  drawPause, drawControls, drawSettings, drawMap, drawDeath, drawEnding, drawChoice,
-  PAUSE_ITEMS, SETTING_ROWS,
+  drawPause, drawControls, drawSettings, drawRebind, drawMap, drawDeath, drawEnding, drawChoice,
+  PAUSE_ITEMS, PAUSE_GEOM, SETTING_ROWS, SETTINGS_TABS, settingsRowsForTab, settingsHit, rebindHit,
 } from './ui.js';
 
 const SAVE_KEY = 'ragnarok-last-oath-save-v1';
@@ -25,15 +29,24 @@ const ctx = canvas.getContext('2d', { alpha: false });
 
 const cinematics = new Cinematics();
 const studyScreen = new StudyScreen();
+const shopScreen = new ShopScreen();
 
 let game = new Game();
 let save = null;
+let profile = defaultProfile();
 let settings = loadSettings();
 let mode = 'title';
 let titleSel = 0;
 let pauseSel = 0;
 let choiceSel = 0;
 let settingsSel = 0;
+let settingsTab = 0;
+let rebindSel = 0;
+let rebindCapturing = false;
+let rebindMsg = '';
+let shopReturn = 'play';
+let touchEditBackup = null;
+let rebindElems = [];
 let endingKind = null;
 let controlsReturn = 'title';
 let settingsReturn = 'title';
@@ -58,17 +71,48 @@ const display = {
 // ------------------------------------------------------------------ storage
 
 function loadSettings() {
-  const base = { music: 0.8, ambience: 0.8, sfx: 0.85, shake: 1, renderScale: 'auto', muted: false };
+  const base = {
+    music: 0.8, ambience: 0.8, sfx: 0.85, shake: true, renderScale: 'auto', muted: false,
+    difficulty: 'normal', uiScale: 1, reduceMotion: false, reduceFlashing: false,
+    touchMode: 'auto', touchSize: 1, touchOpacity: 0.82, touchLayout: 'standard', touchPos: null,
+    keyLayout: 'physical', bindings: {},
+  };
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (!raw) return base;
     const d = JSON.parse(raw);
     if (!d || typeof d !== 'object') return base;
-    for (const k of ['music', 'ambience', 'sfx', 'shake']) {
+    for (const k of ['music', 'ambience', 'sfx']) {
       if (typeof d[k] === 'number' && Number.isFinite(d[k])) base[k] = clamp(d[k], 0, 1);
     }
+    // Older saves stored shake as 0..1; it is now a simple toggle.
+    if (typeof d.shake === 'number') base.shake = d.shake > 0.05;
+    else if (typeof d.shake === 'boolean') base.shake = d.shake;
     if (RENDER_SCALE_OPTIONS.includes(d.renderScale)) base.renderScale = d.renderScale;
+    if (DIFFICULTIES[d.difficulty]) base.difficulty = d.difficulty;
+    if ([0.85, 1, 1.15, 1.3].includes(d.uiScale)) base.uiScale = d.uiScale;
+    base.reduceMotion = !!d.reduceMotion;
+    base.reduceFlashing = !!d.reduceFlashing;
     base.muted = !!d.muted;
+    if (['auto', 'on', 'off'].includes(d.touchMode)) base.touchMode = d.touchMode;
+    if (typeof d.touchSize === 'number' && Number.isFinite(d.touchSize)) base.touchSize = clamp(d.touchSize, 0.85, 1.25);
+    if (typeof d.touchOpacity === 'number' && Number.isFinite(d.touchOpacity)) base.touchOpacity = clamp(d.touchOpacity, 0.25, 1);
+    if (['standard', 'lefty', 'custom'].includes(d.touchLayout)) base.touchLayout = d.touchLayout;
+    if (d.touchPos && typeof d.touchPos === 'object') {
+      const pos = {};
+      for (const [k, v] of Object.entries(d.touchPos)) {
+        if (Array.isArray(v) && v.length === 2 && Number.isFinite(v[0]) && Number.isFinite(v[1])) pos[k] = [clamp(v[0], 0, W), clamp(v[1], 0, H)];
+      }
+      base.touchPos = pos;
+    }
+    if (d.keyLayout === 'physical' || d.keyLayout === 'character') base.keyLayout = d.keyLayout;
+    if (d.bindings && typeof d.bindings === 'object') {
+      const b = {};
+      for (const [act, code] of Object.entries(d.bindings)) {
+        if (typeof code === 'string' && code) b[act] = code;
+      }
+      base.bindings = b;
+    }
   } catch (e) { /* private mode or blocked storage: keep defaults */ }
   return base;
 }
@@ -94,6 +138,7 @@ function loadSave() {
 function saveGame() {
   if (!game.room) return;
   try {
+    saveProfile(profile);
     const data = game.serialize();
     localStorage.setItem(SAVE_KEY, JSON.stringify(data));
     save = data;
@@ -200,45 +245,125 @@ function qualityInfo() {
 function applySettings() {
   Audio.setVolumes({ music: settings.music, ambience: settings.ambience, sfx: settings.sfx });
   Audio.setMuted(!!settings.muted);
-  if (game) game.shakeScale = settings.shake;
+  if (game) {
+    game.shakeScale = settings.shake ? 1 : 0;
+    game.reduceMotion = !!settings.reduceMotion;
+    game.reduceFlashing = !!(settings.reduceFlashing || settings.reduceMotion);
+    game.uiScale = clamp(Number(settings.uiScale) || 1, 0.85, 1.3);
+    if (game.particles) game.particles.density = settings.reduceMotion ? 0.35 : 1;
+    if (game.weather) game.weather.density = settings.reduceMotion ? 0.4 : 1;
+    if (game.room && DIFFICULTIES[settings.difficulty] && game.difficulty !== settings.difficulty) {
+      game.setDifficulty(settings.difficulty);
+    }
+  }
+  Input.configure({ bindings: settings.bindings, keyLayout: settings.keyLayout });
+  Touch.setSettings(settings);
   applyRenderMode(false);
 }
 
-function adjustSetting(row, dir, absolute = null) {
+function runSettingAction(action) {
+  if (action === 'touchLayout') {
+    touchEditBackup = { touchLayout: settings.touchLayout, touchPos: settings.touchPos ? JSON.parse(JSON.stringify(settings.touchPos)) : null };
+    Touch.setEditMode(true, settings, () => saveSettings());
+    mode = 'touchLayout';
+    Audio.play('ui');
+  } else if (action === 'rebind') {
+    rebindSel = 0;
+    rebindCapturing = false;
+    rebindMsg = '';
+    mode = 'rebind';
+    Audio.play('ui');
+  } else if (action === 'resetBindings') {
+    Input.resetBindings();
+    settings.bindings = {};
+    saveSettings();
+    Audio.play('uiSelect');
+  }
+}
+
+function adjustSetting(row, dir, absolute = null, sliderFrac = null) {
   if (!row) return;
-  if (row.type === 'slider') {
-    const cur = settings[row.key] ?? 0.5;
-    const next = absolute != null ? absolute : cur + dir * 0.1;
-    settings[row.key] = Math.round(clamp(next, 0, 1) * 20) / 20;
+  if (row.type === 'slider' || row.type === 'range') {
+    const min = row.type === 'range' ? row.min : 0;
+    const max = row.type === 'range' ? row.max : 1;
+    const step = row.step ?? 0.05;
+    const cur = Number(settings[row.key]);
+    let next;
+    if (sliderFrac != null) next = min + (max - min) * sliderFrac;
+    else next = (Number.isFinite(cur) ? cur : (min + max) / 2) + dir * step;
+    next = clamp(next, min, max);
+    next = Math.round((next - min) / step) * step + min;
+    settings[row.key] = +clamp(next, min, max).toFixed(2);
   } else if (row.type === 'choice') {
     const opts = row.options;
-    let idx = opts.indexOf(settings[row.key]);
+    let idx = opts.findIndex((o) => String(o) === String(settings[row.key]));
     if (idx < 0) idx = 0;
     idx = absolute != null ? absolute : (idx + dir + opts.length) % opts.length;
     settings[row.key] = opts[clamp(idx, 0, opts.length - 1)];
+  } else if (row.type === 'action') {
+    runSettingAction(row.action);
+    return;
   } else {
     settings[row.key] = absolute != null ? !!absolute : !settings[row.key];
   }
+  // Choosing a difficulty in the menu sets the fresh-run default as well as applying at once.
   applySettings();
   saveSettings();
   Audio.play('ui');
 }
 
-function settingsRowAt(px, py) {
-  const y0 = H / 2 - 223;
-  for (let i = 0; i < SETTING_ROWS.length; i++) {
-    const yy = y0 + 118 + i * 48;
-    if (px >= 186 && px <= 782 && py >= yy - 20 && py <= yy + 20) return i;
+function currentRebindAction() {
+  return (REMAP_ACTIONS[clamp(rebindSel, 0, REMAP_ACTIONS.length - 1)] || REMAP_ACTIONS[0])[0];
+}
+
+function startRebind(action) {
+  const label = (REMAP_ACTIONS.find(([a]) => a === action) || [action, action])[1];
+  rebindCapturing = true;
+  rebindMsg = 'Listening for a key…';
+  Input.captureNextKey((code) => {
+    rebindCapturing = false;
+    if (code === 'Escape') {
+      rebindMsg = 'Rebind cancelled.';
+      return;
+    }
+    settings.bindings = { ...(settings.bindings || {}), [action]: code };
+    Input.configure({ bindings: settings.bindings, keyLayout: settings.keyLayout });
+    saveSettings();
+    rebindMsg = `${label}: ${keyLabel(code)} saved.`;
+    Audio.play('uiSelect');
+  });
+}
+
+function finishTouchEdit(keep) {
+  if (!keep && touchEditBackup) {
+    settings.touchLayout = touchEditBackup.touchLayout;
+    settings.touchPos = touchEditBackup.touchPos;
   }
-  return -1;
+  Touch.setEditMode(false);
+  saveSettings();
+  applySettings();
+  mode = 'settings';
+  settingsTab = 3;
+  Audio.play('uiSelect');
 }
 
 // ------------------------------------------------------------------ flow
 
 function resetGame() {
   game = new Game();
-  game.shakeScale = settings.shake;
-  game.onProgress = () => saveGame();
+  if (!profile) profile = defaultProfile();
+  game.setProfile(profile);
+  game.shakeScale = settings.shake ? 1 : 0;
+  game.reduceMotion = !!settings.reduceMotion;
+  game.reduceFlashing = !!(settings.reduceFlashing || settings.reduceMotion);
+  game.uiScale = clamp(Number(settings.uiScale) || 1, 0.85, 1.3);
+  game.particles.density = settings.reduceMotion ? 0.35 : 1;
+  game.weather.density = settings.reduceMotion ? 0.4 : 1;
+  game.difficulty = DIFFICULTIES[settings.difficulty] ? settings.difficulty : 'normal';
+  game.onProgress = () => {
+    saveProfile(profile);
+    saveGame();
+  };
   game.onEnding = () => {};
   return game;
 }
@@ -249,6 +374,7 @@ function newGame() {
   save = null;
   titleSel = 0;
   introT = 0;
+  game.setDifficulty(settings.difficulty || 'normal', { fresh: true });
   game.loadRoom('strand', 150, 480);
   Audio.init();
   Audio.setRegion('strand');
@@ -349,10 +475,10 @@ function titleItemAt(px, py) {
 }
 
 function pauseItemAt(px, py) {
-  const y0 = H / 2 - 218 + 123;
+  const y0 = H / 2 - PAUSE_GEOM.h / 2 + PAUSE_GEOM.firstItemY;
   for (let i = 0; i < PAUSE_ITEMS.length; i++) {
-    const y = y0 + i * 40;
-    if (px >= W / 2 - 165 && px <= W / 2 + 165 && py >= y - 22 && py <= y + 14) return i;
+    const y = y0 + i * PAUSE_GEOM.step;
+    if (px >= W / 2 - 172 && px <= W / 2 + 172 && py >= y - 22 && py <= y + 12) return i;
   }
   return -1;
 }
@@ -368,6 +494,12 @@ function doPauseItem(label) {
     case 'MAP':
       mapReturn = 'pause';
       mode = 'map';
+      break;
+    case 'SHOP':
+      shopReturn = 'pause';
+      shopScreen.open(profile, 'pause');
+      mode = 'shop';
+      Audio.play('uiSelect');
       break;
     case 'CONTROLS':
       controlsReturn = 'pause';
@@ -390,6 +522,7 @@ function doPauseItem(label) {
 
 function update(dt) {
   Input.update();
+  Touch.update(dt, game, Input, mode);
   t += dt;
 
   if (!Audio.unlocked && (Input.anyKeyPressed || Input.pointer.justClicked)) {
@@ -447,44 +580,157 @@ function update(dt) {
         mode = settingsReturn === 'pause' && game.room ? 'pause' : 'title';
         return;
       }
+      // Q / Tab switch categories so every row stays reachable by touch or mouse too.
+      if (Input.justPressed('map')) {
+        settingsTab = (settingsTab + 1) % SETTINGS_TABS.length;
+        settingsSel = 0;
+        Audio.play('ui');
+        return;
+      }
+      if (Input.justPressed('throw')) {
+        settingsTab = (settingsTab - 1 + SETTINGS_TABS.length) % SETTINGS_TABS.length;
+        settingsSel = 0;
+        Audio.play('ui');
+        return;
+      }
+      const rows = settingsRowsForTab(settingsTab);
+      settingsSel = clamp(settingsSel, 0, Math.max(0, rows.length - 1));
       if (Input.pointer.justClicked) {
-        const hit = settingsRowAt(Input.pointer.x, Input.pointer.y);
-        if (hit >= 0) {
-          settingsSel = hit;
-          const row = SETTING_ROWS[hit];
-          if (row.type === 'slider') {
-            const bx = W / 2 - 330 + 284;
-            const bw = 268;
-            if (Input.pointer.x >= bx - 10 && Input.pointer.x <= bx + bw + 10) {
-              adjustSetting(row, 0, clamp((Input.pointer.x - bx) / bw, 0, 1));
-            } else {
-              Audio.play('ui');
-            }
+        const hit = settingsHit(Input.pointer.x, Input.pointer.y, settingsTab);
+        if (hit) {
+          if (hit.kind === 'tab') {
+            settingsTab = hit.tab;
+            settingsSel = 0;
+            Audio.play('ui');
+            return;
+          }
+          settingsSel = hit.local;
+          const row = hit.row;
+          if (row.type === 'slider' || row.type === 'range') {
+            if (hit.slider != null) adjustSetting(row, 0, null, hit.slider);
+            else Audio.play('ui');
           } else if (row.type === 'choice') {
-            const bx = W / 2 - 330 + 284;
-            const idx = clamp(Math.floor((Input.pointer.x - bx) / 92), 0, row.options.length - 1);
-            adjustSetting(row, 0, idx);
+            if (hit.option != null) adjustSetting(row, 0, hit.option);
+            else Audio.play('ui');
+          } else if (row.type === 'action') {
+            adjustSetting(row, 1);
           } else {
             adjustSetting(row, 1);
           }
+          if (mode !== 'settings') return;
           return;
         }
       }
       if (Input.justPressed('up')) {
-        settingsSel = (settingsSel - 1 + SETTING_ROWS.length) % SETTING_ROWS.length;
+        settingsSel = (settingsSel - 1 + rows.length) % rows.length;
         Audio.play('ui');
       }
       if (Input.justPressed('down')) {
-        settingsSel = (settingsSel + 1) % SETTING_ROWS.length;
+        settingsSel = (settingsSel + 1) % rows.length;
         Audio.play('ui');
       }
-      const row = SETTING_ROWS[settingsSel];
-      if (Input.justPressed('left')) adjustSetting(row, -1);
-      if (Input.justPressed('right')) adjustSetting(row, 1);
-      if (Input.justPressed('confirm')) {
-        if (row.type === 'choice') adjustSetting(row, 1);
-        else if (row.type === 'toggle') adjustSetting(row, 0);
-        else Audio.play('ui');
+      const row = rows[settingsSel]?.row;
+      if (row) {
+        if (Input.justPressed('left')) adjustSetting(row, -1);
+        if (Input.justPressed('right')) adjustSetting(row, 1);
+        if (Input.justPressed('confirm')) {
+          if (row.type === 'choice') adjustSetting(row, 1);
+          else if (row.type === 'toggle') adjustSetting(row, 0);
+          else if (row.type === 'action') adjustSetting(row, 1);
+          else adjustSetting(row, 1);
+        }
+      }
+      return;
+    }
+
+    case 'rebind': {
+      if (rebindCapturing) return;
+      if (Input.justPressed('back') || Input.justPressed('pause')) {
+        Audio.play('ui');
+        mode = 'settings';
+        settingsTab = 3;
+        return;
+      }
+      if (Input.pointer.justClicked) {
+        const hit = rebindHit(Input.pointer.x, Input.pointer.y);
+        if (hit) {
+          if (hit.kind === 'back') {
+            Audio.play('ui');
+            mode = 'settings';
+            settingsTab = 3;
+            return;
+          }
+          if (hit.kind === 'rebind') {
+            Audio.play('uiSelect');
+            startRebind(currentRebindAction());
+            return;
+          }
+          if (hit.kind === 'row') {
+            if (rebindSel === hit.index) {
+              Audio.play('uiSelect');
+              startRebind(currentRebindAction());
+            } else {
+              rebindSel = hit.index;
+              rebindMsg = '';
+              Audio.play('ui');
+            }
+            return;
+          }
+        }
+      }
+      const n = REMAP_ACTIONS.length;
+      if (Input.justPressed('up') || Input.justPressed('down')) {
+        rebindSel = (rebindSel + (Input.justPressed('down') ? 1 : -1) + n) % n;
+        rebindMsg = '';
+        Audio.play('ui');
+      }
+      if (Input.justPressed('left') || Input.justPressed('right')) {
+        const step = Input.justPressed('right') ? 1 : -1;
+        rebindSel = (rebindSel + step + n) % n;
+        rebindMsg = '';
+        Audio.play('ui');
+      }
+      if (Input.justPressed('confirm') || Input.justPressed('interact')) {
+        Audio.play('uiSelect');
+        startRebind(currentRebindAction());
+      }
+      return;
+    }
+
+    case 'touchLayout': {
+      if (Input.pointer.justClicked) {
+        const hit = Touch.editorHit(Input.pointer);
+        if (hit === 'save') {
+          finishTouchEdit(true);
+          return;
+        }
+        if (hit === 'reset') {
+          Touch.resetLayout();
+          saveSettings();
+          Audio.play('ui');
+          return;
+        }
+      }
+      if (Input.justPressed('special')) {
+        Touch.resetLayout();
+        saveSettings();
+        Audio.play('ui');
+      }
+      if (Input.justPressed('confirm') || Input.justPressed('interact')) {
+        finishTouchEdit(true);
+        return;
+      }
+      if (Input.justPressed('back') || Input.justPressed('pause')) {
+        finishTouchEdit(false);
+      }
+      return;
+    }
+
+    case 'shop': {
+      const res = shopScreen.update(dt, game, Input, Audio);
+      if (res === 'close') {
+        Audio.play('ui');
+        mode = shopReturn === 'pause' && game.room ? 'pause' : 'play';
       }
       return;
     }
@@ -681,31 +927,49 @@ function renderFrame() {
     return;
   }
 
-  const titleLike = mode === 'title' || ((mode === 'controls' || mode === 'settings') && !game.room);
+    const titleLike = mode === 'title' || (!game.room && ['controls', 'settings', 'rebind', 'touchLayout'].includes(mode));
   if (titleLike || !game.room) {
     drawTitle(ctx, t, titleSel, menuItems(), saveInfoText(), null);
     if (mode === 'controls') drawControls(ctx, t);
-    else if (mode === 'settings') drawSettings(ctx, t, settingsSel, settings, qualityInfo());
+    else if (mode === 'settings') drawSettings(ctx, t, settingsSel, settings, qualityInfo(), settingsTab);
+    else if (mode === 'rebind') drawRebind(ctx, t, rebindSel, rebindCapturing, rebindMsg);
+    else if (mode === 'touchLayout') Touch.drawEditor(ctx, game);
     ctx.restore();
     return;
   }
 
-  game.shakeScale = settings.shake;
+  game.shakeScale = settings.shake ? 1 : 0;
   game.draw(ctx);
+  const uiS = clamp(Number(game.uiScale) || 1, 0.85, 1.3);
+  const scaled = (fn) => {
+    if (Math.abs(uiS - 1) < 0.001) { fn(); return; }
+    ctx.save();
+    ctx.translate(W / 2, H / 2);
+    ctx.scale(uiS, uiS);
+    ctx.translate(-W / 2, -H / 2);
+    fn();
+    ctx.restore();
+  };
 
   if (mode === 'play') {
+    game.touchUi = Touch.enabled && !game.loreOpen && !game.dialogueOpen;
     drawHUD(ctx, game, t);
     drawBanner(ctx, game);
-    if (!game.dialogueOpen && !game.loreOpen) drawMessage(ctx, game);
-    drawInteractPrompt(ctx, game);
+    if (!game.dialogueOpen && !game.loreOpen) scaled(() => drawMessage(ctx, game));
+    scaled(() => drawInteractPrompt(ctx, game));
+    if (game.touchUi && !game.player.dead) Touch.draw(ctx, game);
     if (game.player.dead) drawDeath(ctx, game, t);
     if (introT < 6 && game.roomId === 'strand' && !game.loreOpen && !game.dialogueOpen) {
       const a = clamp(introT / 0.6, 0, 1) * clamp((6 - introT) / 1.2, 0, 1);
       if (a > 0.01) {
         ctx.save();
         ctx.globalAlpha = a * 0.9;
-        text(ctx, 'A D  move    SPACE  jump    J  strike    E  interact    C  Study    ESC  pause', W / 2, H - 24, {
-          size: 11, align: 'center', color: '#d7dfe4', spacing: 1.8, display: true, shadow: 'rgba(0,0,0,0.95)',
+        const touchHint = game.touchUi;
+        const hintText = touchHint
+          ? 'LEFT STICK move    JUMP    STRIKE    DASH    AXE    USE  interact'
+          : 'A  D  move    SPACE  jump    J  strike    E  interact    C  Study    ESC  pause';
+        text(ctx, hintText, W / 2, touchHint ? H - 8 : H - 24, {
+          size: touchHint ? 10 : 11, align: 'center', color: '#d7dfe4', spacing: 1.6, display: true, shadow: 'rgba(0,0,0,0.95)',
         });
         ctx.restore();
       }
@@ -719,7 +983,13 @@ function renderFrame() {
   } else if (mode === 'controls') {
     drawControls(ctx, t);
   } else if (mode === 'settings') {
-    drawSettings(ctx, t, settingsSel, settings, qualityInfo());
+    drawSettings(ctx, t, settingsSel, settings, qualityInfo(), settingsTab);
+  } else if (mode === 'rebind') {
+    drawRebind(ctx, t, rebindSel, rebindCapturing, rebindMsg);
+  } else if (mode === 'touchLayout') {
+    Touch.drawEditor(ctx, game);
+  } else if (mode === 'shop') {
+    shopScreen.draw(ctx, game);
   } else if (mode === 'study') {
     studyScreen.draw(ctx, game);
   } else if (mode === 'choice') {
@@ -775,6 +1045,9 @@ async function boot() {
     'bg/hall': 'assets/bg/hall.png',
     'bg/stair': 'assets/bg/stair.png',
     'bg/root': 'assets/bg/root.png',
+    'bg/grotto': 'assets/bg/grotto.png',
+    'bg/forge': 'assets/bg/forge.png',
+    'bg/vault': 'assets/bg/vault.png',
   });
   let fonts = Promise.resolve();
   if (document.fonts && document.fonts.load) {
@@ -791,7 +1064,14 @@ async function boot() {
   } catch (e) { /* missing images fall back to painted procedural backdrops */ }
 
   settings = loadSettings();
+  // Optional URL helpers for testing on desktop: ?touch=1 forces the touch pad, ?difficulty=hard preselects a mode.
+  try {
+    const qp = new URLSearchParams(location.search);
+    if (qp.get('touch') === '1') settings.touchMode = 'on';
+    if (qp.get('difficulty') && DIFFICULTIES[qp.get('difficulty')]) settings.difficulty = qp.get('difficulty');
+  } catch (e) { /* no URLSearchParams */ }
   save = loadSave();
+  profile = loadProfile();
   Audio.setVolumes({ music: settings.music, ambience: settings.ambience, sfx: settings.sfx });
   Audio.setMuted(!!settings.muted);
   Audio.setMood('title');
@@ -800,6 +1080,9 @@ async function boot() {
 
   applyRenderMode(true);
   Input.init();
+  Touch.setSettings(settings);
+  Touch.init();
+  applySettings();
   window.addEventListener('resize', onResize);
   document.addEventListener('visibilitychange', onVisibilityChange);
 
@@ -820,8 +1103,33 @@ async function boot() {
     Input,
     cinematics,
     study: studyScreen,
+    shop: shopScreen,
+    Touch,
+    get profile() { return profile; },
     get settings() { return settings; },
-    get display() { return display; },
+    setSetting: (k, v) => {
+      settings[k] = v;
+      applySettings();
+      saveSettings();
+      return true;
+    },
+    applySettings,
+    setDifficulty: (id) => {
+      if (!DIFFICULTIES[id]) return false;
+      settings.difficulty = id;
+      if (game && game.room) game.setDifficulty(id);
+      saveSettings();
+      return true;
+    },
+    openShop: () => {
+      if (!game.room) return false;
+      shopReturn = 'pause';
+      shopScreen.open(profile, 'pause');
+      mode = 'shop';
+      return true;
+    },
+    finishTouchEdit,
+    startRebind,
     get fps() { return Math.round(display.fps); },
     get quality() {
       return {
@@ -865,14 +1173,17 @@ async function boot() {
         game.hasDoubleJump = true;
       }
       if (what === 'study') {
-        for (const i of [0, 1, 2, 3, 4, 5, 6]) {
-          const id = `${['strand', 'pass', 'barrow', 'fen', 'hall', 'stair', 'root'][i]}:lore:0`;
+        for (const room of ['strand', 'pass', 'barrow', 'fen', 'grotto', 'vault', 'hall', 'forge', 'stair', 'root']) {
+          const id = `${room}:lore:0`;
           if (!game.study.discoveredLore.includes(id)) game.study.discoveredLore.push(id);
         }
-        for (const b of ['draugr', 'wolf', 'wisp', 'rootling', 'cairn', 'hrimnir']) {
+        for (const b of ['draugr', 'wolf', 'wisp', 'rootling', 'brine', 'ember', 'cairn', 'slag', 'abbess', 'hrimnir']) {
           if (!game.study.seenBeasts.includes(b)) game.study.seenBeasts.push(b);
         }
       }
+      if (what === 'shards') game.addShards(100);
+      if (what === 'nova') game.hasNova = true;
+      if (what === 'flags') { game.flags.cairn = true; game.flags.slag = true; game.flags.hrimnir = true; game.hasDash = true; game.hasDoubleJump = true; }
     },
   };
 

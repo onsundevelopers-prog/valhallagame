@@ -19,8 +19,11 @@ import {
 import {
   drawBackdrop, drawTerrain, drawHazards, drawDecor, drawFogBanks, drawGrade,
   drawVignette, drawGrain, drawForeground, drawShrine, drawDoor,
-  drawPickup, drawLoreStele, Particles, Weather, drawDynamicLighting,
+  drawPickup, drawLoreStele, Particles, Weather, drawDynamicLighting, drawSeal,
 } from './art.js';
+import {
+  DIFFICULTIES, diffOf, bonusHeartsFor, bonusMeadFor, damageTaken, shardsForKill, playerIframes,
+} from './difficulty.js';
 
 export class Game {
   constructor() {
@@ -58,7 +61,7 @@ export class Game {
     this.hasDoubleJump = false;
     this.shards = 0;
     this.bonusDamage = 0;
-    this.flags = { cairn: false, hrimnir: false };
+    this.flags = { cairn: false, hrimnir: false, slag: false, abbess: false, grotto_open: false };
     this.collected = new Set();
     this.swingId = 0;
     this.bossFight = null;
@@ -82,6 +85,134 @@ export class Game {
     this.dialogueOpen = null;
     this.worldTime = 0.38;
     this.dayLength = 480;
+    // ---- 2026 expansion state
+    this.difficulty = 'normal';
+    this.shardsEarned = 0;
+    this.hasNova = false;
+    this.seals = [];
+    this.bossCheckpoint = null;
+    this.reduceMotion = false;
+    this.reduceFlashing = false;
+    this.playerLook = { skin: 'default', axe: 'steel', dash: 'steel' };
+    this.profile = null;
+    this.appliedCharms = [];
+    this.floating = [];
+    this.flamePuffT = 0;
+  }
+
+  // ---------------------------------------------------------------- profile + shop
+
+  setProfile(profile) {
+    this.profile = profile || null;
+    this.equipPlayerLooks(profile);
+    this.applyOwnedCharms(profile);
+  }
+
+  equipPlayerLooks(profile) {
+    const eq = (profile && profile.equipped) || {};
+    this.playerLook = {
+      skin: eq.skin || 'default',
+      axe: eq.axe || 'steel',
+      dash: eq.dash || 'steel',
+    };
+  }
+
+  // Permanent unlocks bought at the Peddler apply once per run and persist in the save.
+  applyOwnedCharms(profile) {
+    const owned = (profile && profile.owned) || [];
+    if (!Array.isArray(this.appliedCharms)) this.appliedCharms = [];
+    for (const id of owned) {
+      if (this.appliedCharms.includes(id)) continue;
+      this.grantUnlock(id, false);
+      this.appliedCharms.push(id);
+    }
+  }
+
+  grantUnlock(id, announce = true) {
+    const p = this.player;
+    if (id === 'charm_heart') {
+      p.hpMax += 1;
+      p.hp = Math.min(p.hpMax, p.hp + 1);
+      if (announce) this.hint('HEART RUNE — your oath grows one heart heavier.', 3.6);
+    } else if (id === 'charm_mead') {
+      p.meadMax += 1;
+      p.mead = Math.min(p.meadMax, p.mead + 1);
+      if (announce) this.hint('DEEP HORN — one more horn of mead for the road.', 3.6);
+    } else if (id === 'axe_satchel') {
+      p.axeMax = (p.axeMax || 2) + 1;
+      p.axes = Math.min(p.axeMax, (p.axes || 0) + 1);
+      if (announce) this.hint('AXE SATCHEL — you may carry one more thrown axe.', 3.6);
+    } else if (id === 'rune_nova') {
+      this.hasNova = true;
+      if (announce) this.hint('RUNE NOVA — loose a ring of rune-fire with R or the NOVA button.', 4.6);
+    }
+    if (announce) {
+      this.flashScreen(0.4, '#ffe3a8');
+      this.particles.burst(p.x, p.y - 30, 22, { color: '#ffe3a8', speed: 120, life: 1.0, gravity: -60, glow: true, size: 2.6 });
+    }
+  }
+
+  // Called by ShopScreen when the player buys a non-cosmetic item.
+  applyShopPurchase(item, profile) {
+    if (!item) return;
+    if (item.slot === 'unlock') {
+      if (!this.appliedCharms.includes(item.id)) {
+        this.appliedCharms.push(item.id);
+        this.grantUnlock(item.id, true);
+      }
+    } else {
+      this.equipPlayerLooks(profile);
+    }
+    if (this.onProgress) this.onProgress();
+  }
+
+  // Difficulty state; changing it mid-run adjusts the bonus hearts/mead once.
+  setDifficulty(id, opts = {}) {
+    const next = DIFFICULTIES[id] ? id : 'normal';
+    const prev = DIFFICULTIES[this.difficulty] ? this.difficulty : 'normal';
+    const p = this.player;
+    if (opts.fresh) {
+      this.difficulty = next;
+      const charmH = this.appliedCharms.includes('charm_heart') ? 1 : 0;
+      const charmM = this.appliedCharms.includes('charm_mead') ? 1 : 0;
+      p.hpMax = 6 + bonusHeartsFor(this) + charmH;
+      p.hp = p.hpMax;
+      p.meadMax = 3 + bonusMeadFor(this) + charmM;
+      p.mead = p.meadMax;
+      return;
+    }
+    const dH = DIFFICULTIES[next].bonusHearts - DIFFICULTIES[prev].bonusHearts;
+    const dM = DIFFICULTIES[next].bonusMead - DIFFICULTIES[prev].bonusMead;
+    this.difficulty = next;
+    if (dH !== 0) {
+      p.hpMax = Math.max(1, p.hpMax + dH);
+      p.hp = clamp(p.hp + Math.max(0, dH), 1, p.hpMax);
+    }
+    if (dM !== 0) {
+      p.meadMax = Math.max(1, p.meadMax + dM);
+      p.mead = clamp(p.mead + Math.max(0, dM), 0, p.meadMax);
+    }
+  }
+
+  addFloater(txt, x, y, color = '#ffe6b8') {
+    this.floating.push({ txt, x, y, color, t: 0, life: 1.0, vy: -34 });
+    if (this.floating.length > 14) this.floating.shift();
+  }
+
+  addShards(n, x, y, color = '#cfc0ff') {
+    const k = Math.max(0, Math.round(n));
+    if (!k) return;
+    this.shards += k;
+    this.shardsEarned += k;
+    this.refreshBonusDamage();
+    if (this.room && x != null) {
+      this.addFloater(`+${k} shard${k > 1 ? 's' : ''}`, x, y, color);
+      this.particles.burst(x, y, 6, { color, speed: 90, life: 0.6, gravity: -60, glow: true, size: 2 });
+    }
+    if (!this.tutorial.shop && this.room) {
+      this.tutorial.shop = true;
+      this.hint('Shards buy skins, charms and Rune Nova at the Peddler\'s Wares in the pause menu.', 4.2);
+    }
   }
 
   dayPhase() {
@@ -113,11 +244,12 @@ export class Game {
       axeRechargeMul: b.axeRechargeMul,
       keenEdge: b.keenEdge,
       insight: b.insight,
+      novaCdMul: b.novaCdMul,
     };
-    const base = Math.min(12, Math.floor(this.shards / 2) * 2);
+    const base = Math.min(12, Math.floor((this.shardsEarned || 0) / 2) * 2);
     this.bonusDamage = base + (b.keenEdge ? 2 : 0);
     if (announce) {
-      const names = newly.map((id) => ({ keen: 'Keen Edge', mead: 'Mead Mastery', swift: 'Swift Runes', oath: 'Oathbound' }[id])).filter(Boolean);
+      const names = newly.map((id) => ({ keen: 'Keen Edge', mead: 'Mead Mastery', swift: 'Swift Runes', oath: 'Oathbound', runeMaster: 'Rune Mastery' }[id])).filter(Boolean);
       if (names.length) {
         this.hint(`STUDY BOON — ${names.join(' · ')}`, 4.5);
         this.flashScreen(0.45, '#ffe3a8');
@@ -133,7 +265,8 @@ export class Game {
   }
 
   refreshBonusDamage() {
-    const base = Math.min(12, Math.floor(this.shards / 2) * 2);
+    // Bonus damage follows shards EARNED, so spending in the shop never weakens the blade.
+    const base = Math.min(12, Math.floor((this.shardsEarned || 0) / 2) * 2);
     this.bonusDamage = base + (this.studyBonuses?.keenEdge ? 2 : 0);
   }
 
@@ -146,8 +279,12 @@ export class Game {
       hpMax: this.player.hpMax,
       meadMax: this.player.meadMax,
       shards: this.shards,
+      shardsEarned: this.shardsEarned,
+      difficulty: this.difficulty,
       hasDash: this.hasDash,
       hasDoubleJump: this.hasDoubleJump,
+      hasNova: this.hasNova,
+      appliedCharms: [...(this.appliedCharms || [])],
       flags: { ...this.flags },
       collected: [...this.collected],
       deaths: this.deaths,
@@ -163,25 +300,39 @@ export class Game {
     if (!d) return;
     this.hasDash = !!d.hasDash;
     this.hasDoubleJump = !!d.hasDoubleJump;
+    this.hasNova = !!d.hasNova;
+    this.difficulty = DIFFICULTIES[d.difficulty] ? d.difficulty : 'normal';
     this.shards = d.shards || 0;
+    this.shardsEarned = Math.max(this.shards, d.shardsEarned ?? d.shards ?? 0);
+    this.appliedCharms = Array.isArray(d.appliedCharms) ? d.appliedCharms.slice() : [];
     this.study = normalizeStudy(d.study);
     this.storySeen = new Set(Array.isArray(d.storySeen) ? d.storySeen : []);
     if (typeof d.worldTime === 'number' && Number.isFinite(d.worldTime)) this.worldTime = d.worldTime;
-    this.flags = { cairn: false, hrimnir: false, ...(d.flags || {}) };
+    this.flags = { cairn: false, hrimnir: false, slag: false, abbess: false, grotto_open: false, ...(d.flags || {}) };
     this.collected = new Set(d.collected || []);
     this.deaths = d.deaths || 0;
     this.playTime = d.playTime || 0;
     this.visited = new Set(d.visited || ['strand']);
     this.player.hpMax = Math.max(6, d.hpMax || 6);
     this.player.meadMax = Math.max(2, d.meadMax || 3);
+    this.player.axeMax = 2 + (this.appliedCharms.includes('axe_satchel') ? 1 : 0);
+    this.applyOwnedCharms(this.profile);
     this.refreshStudyBonuses(false);
     this.player.hp = this.player.hpMax;
     this.player.mead = this.player.meadMax;
+    this.player.axes = this.player.axeMax;
     const room = ROOMS[d.room] ? d.room : 'strand';
     this.loadRoom(room, d.x ?? 150, d.y ?? 480);
     this.player.hp = this.player.hpMax;
     this.player.mead = this.player.meadMax;
     this.player.iframes = 1.2;
+  }
+
+  // Solid extras for movement: boss gates and unbroken tide seals.
+  blockers() {
+    const list = this.gates.length ? this.gates.slice() : [];
+    for (const s of this.seals) if (!s.broken) list.push({ x: s.x, y: s.y, w: s.w, h: s.h, kind: 'seal' });
+    return list;
   }
 
   // ------------------------------------------------------------- room setup
@@ -230,6 +381,11 @@ export class Game {
     this.pickups = (data.pickups || [])
       .map((p, i) => ({ ...p, key: `${id}:${i}` }))
       .filter((p) => !this.collected.has(p.key));
+    this.seals = (data.seals || []).map((s, i) => {
+      const key = `${id}:seal:${i}`;
+      return { ...s, key, maxHp: s.hp, broken: this.collected.has(key), flash: 0, hitSwing: -1 };
+    });
+    this.floating.length = 0;
 
     // Travellers and wildlife are rebuilt for each room.
     this.npcs = (ROOM_NPCS[id] || []).map((def) => new Traveller(def));
@@ -248,6 +404,14 @@ export class Game {
     if (id === 'strand' && !this.tutorial.started) {
       this.tutorial.started = true;
       this.hint('The oath pulls you east. Walk to the light.', 3.5);
+    }
+    if (id === 'grotto' && !this.tutorial.grotto) {
+      this.tutorial.grotto = true;
+      this.hint('Tide seals bar the eastern gate. Break both to open the way.', 4.2);
+    }
+    if (id === 'forge' && !this.tutorial.forge) {
+      this.tutorial.forge = true;
+      this.hint('The floor vents breathe fire on a slow rhythm. Cross between breaths.', 4.2);
     }
   }
 
@@ -286,6 +450,7 @@ export class Game {
     const p = this.player;
     if (!p.dead) {
       p._dt = dt;
+      this.applyUpdrafts(p, dt);
       p.update(dt, this);
     } else {
       p.update(dt, this);
@@ -295,6 +460,9 @@ export class Game {
         this.respawn();
       }
     }
+    for (const f of this.floating) { f.t += dt; f.y += f.vy * dt; f.vy *= 0.96; }
+    this.floating = this.floating.filter((f) => f.t < f.life);
+    for (const s of this.seals) s.flash = Math.max(0, s.flash - dt * 5);
 
     for (const n of this.npcs) n.update(dt, this);
     if (this.wildlife) this.wildlife.update(dt, this);
@@ -333,8 +501,38 @@ export class Game {
     for (const b of this.bosses) b.t += dt;
     for (const n of this.npcs) n.t += dt;
     if (this.wildlife) this.wildlife.t += dt;
+    for (const f of this.floating) { f.t += dt; f.y += f.vy * dt; f.vy *= 0.96; }
+    this.floating = this.floating.filter((f) => f.t < f.life);
     this.particles.update(dt * 0.7);
     this.weather.update(dt, this.cam);
+  }
+
+  // Updraft columns lift the oath-keeper without costing a jump.
+  applyUpdrafts(p, dt) {
+    let inside = false;
+    const pb = boxOf(p);
+    for (const hz of this.room.hazards || []) {
+      if (hz.kind !== 'updraft') continue;
+      if (!aabb(pb, hz)) continue;
+      inside = true;
+      if (p.dashT <= 0) p.vy = Math.max(p.vy - 4200 * dt, -520);
+      // rising bubbles for feedback
+      if (Math.random() < dt * 24) {
+        this.particles.spawn({
+          x: hz.x + hz.w * (0.2 + Math.random() * 0.6), y: hz.y + hz.h - 10 - Math.random() * 40,
+          vx: (Math.random() - 0.5) * 20, vy: -140 - Math.random() * 90, life: 0.7, max: 0.7,
+          size: 2 + Math.random() * 2.4, color: 'rgba(160,240,250,0.55)', gravity: 0, glow: true,
+        });
+      }
+    }
+    p.inUpdraft = inside;
+  }
+
+  flameActive(hz) {
+    const period = hz.period || 2.8;
+    const on = hz.on || 1.0;
+    const t = ((this.time + (hz.phase || 0)) % period + period) % period;
+    return t < on;
   }
 
   updateTransition(dt) {
@@ -357,12 +555,13 @@ export class Game {
     const maxX = Math.max(0, this.room.w - W);
     const maxY = Math.max(0, this.room.h - H);
     // Ease the look-ahead so a quick turn does not throw the frame sideways.
-    const want = clamp(p.facing * 46 + p.vx * 0.05, -72, 72);
+    // Reduced motion removes the look-ahead and settles the camera sooner.
+    const want = this.reduceMotion ? 0 : clamp(p.facing * 46 + p.vx * 0.05, -72, 72);
     this.camLook = damp(this.camLook, want, 9, dt);
-    let tx = clamp(p.x - W / 2 + this.camLook, 0, maxX);
-    let ty = clamp(p.y - H * 0.62, 0, maxY);
-    const nx = damp(this.cam.x, tx, 6.5, dt);
-    const ny = damp(this.cam.y, ty, 7.5, dt);
+    const tx = clamp(p.x - W / 2 + this.camLook, 0, maxX);
+    const ty = clamp(p.y - H * 0.62, 0, maxY);
+    const nx = damp(this.cam.x, tx, this.reduceMotion ? 11 : 6.5, dt);
+    const ny = damp(this.cam.y, ty, this.reduceMotion ? 11 : 7.5, dt);
     this.cam.dx = nx - this.cam.x;
     this.cam.dy = ny - this.cam.y;
     this.cam.x = nx;
@@ -392,8 +591,7 @@ export class Game {
       this.hint('A heart of stone. Your oath grows heavier.', 3);
       this.flashScreen(0.4, '#ff9ab0');
     } else if (pk.t === 'shard') {
-      this.shards++;
-      this.refreshBonusDamage();
+      this.addShards(1, pk.x, pk.y - 10, '#cfc0ff');
       this.hint('Rune shard. Your blade remembers more.', 2.6);
     } else if (pk.t === 'mead') {
       this.player.meadMax += 1;
@@ -401,7 +599,7 @@ export class Game {
       this.hint('Horn of mead. One more breath before the end.', 2.6);
     } else if (pk.t === 'rune_dash') {
       this.hasDash = true;
-      this.hint('RUNE OF THE QUICK STEP — press Shift to dash through danger.', 4.5);
+      this.hint('RUNE OF THE QUICK STEP — the dash now carries you through danger.', 4.5);
       this.flashScreen(0.6, '#9ff0ff');
       Audio.play('rune');
       this.shake(7);
@@ -437,7 +635,7 @@ export class Game {
         });
         if (!this.tutorial.shrine) {
           this.tutorial.shrine = true;
-          this.hint('Shrines restore you and remember your oath. Press E.', 4);
+          this.hint('Shrines restore you and remember your oath. Rest here when you are hurt.', 4);
         }
       }
     }
@@ -510,16 +708,39 @@ export class Game {
 
   respawn() {
     const sp = this.safePoint;
-    this.player.reset(sp.x, sp.y);
-    this.player.hpMax = this.player.hpMax;
-    this.player.hp = this.player.hpMax;
-    this.player.mead = this.player.meadMax;
-    this.player.dead = false;
-    this.player.deathT = 0;
-    this.player.iframes = 1.5;
-    const el = ROOMS[sp.room];
-    if (!el) return;
+    const p = this.player;
+    const hpMax = p.hpMax, meadMax = p.meadMax, axeMax = p.axeMax || 2;
+    p.reset(sp.x, sp.y);
+    p.hpMax = hpMax;
+    p.meadMax = meadMax;
+    p.axeMax = axeMax;
+    p.axes = axeMax;
+    p.hp = hpMax;
+    p.mead = meadMax;
+    p.dead = false;
+    p.deathT = 0;
+    p.iframes = 1.6;
+    if (!ROOMS[sp.room]) return;
+    const cp = this.bossCheckpoint;
     this.loadRoom(sp.room, sp.x, sp.y);
+    // Boss checkpoint: rise inside the arena with the guardian in phase two.
+    if (cp && cp.room === sp.room) {
+      const boss = this.bosses.find((b) => b.type === cp.type);
+      if (boss) {
+        const [a] = boss.arena;
+        this.player.x = Math.max(a + 62, 70);
+        this.player.y = boss.y;
+        this.player.safeX = this.player.x;
+        this.player.safeY = this.player.y;
+        this.safePoint = { x: this.player.x, y: this.player.y, room: sp.room };
+        boss.restoreCheckpoint(0.5, this);
+        this.startBossFight(boss, { resume: true });
+        this.bossCheckpoint = cp;
+        this.hint('You rise at the last checkpoint. Finish what you started.', 3.4);
+        return;
+      }
+    }
+    this.bossCheckpoint = null;
     this.hint('You rise. The oath does not let go.', 3);
   }
 
@@ -548,18 +769,91 @@ export class Game {
       hitSomething = true;
       this.hitSpark(b.weakBox(), dir, b, true);
     }
+    // Tide seals can be cut and shattered like any foe in the way.
+    for (const s of this.seals) {
+      if (s.broken || s.hitSwing === id) continue;
+      if (!aabb(box, { x: s.x, y: s.y, w: s.w, h: s.h })) continue;
+      this.damageSeal(s, dmg, dir);
+      s.hitSwing = id;
+      hitSomething = true;
+    }
     if (hitSomething) {
       // a heavier blow holds the frame longer
-      this.hitstop = clamp(0.042 + dmg * 0.0035, 0.045, 0.11);
+      if (!this.reduceMotion) this.hitstop = clamp(0.042 + dmg * 0.0035, 0.045, 0.11);
       Audio.play('hit');
       this.shake(3 + Math.min(3, dmg * 0.12));
     }
+  }
+
+  damageSeal(seal, dmg, dir) {
+    if (!seal || seal.broken) return;
+    seal.hp -= dmg;
+    seal.flash = 1;
+    this.hitSpark({ x: seal.x, y: seal.y, w: seal.w, h: seal.h }, dir, seal, true);
+    if (seal.hp <= 0) this.breakSeal(seal);
+  }
+
+  breakSeal(seal) {
+    if (seal.broken) return;
+    seal.broken = true;
+    seal.hp = 0;
+    this.collected.add(seal.key);
+    Audio.play('sealBreak');
+    this.shake(5);
+    this.particles.burst(seal.x + seal.w / 2, seal.y + seal.h / 2, 30, {
+      color: '#9ff0f2', speed: 220, life: 0.9, gravity: 280, size: 2.8, glow: true,
+    });
+    this.particles.spawn({ x: seal.x + seal.w / 2, y: seal.y + seal.h / 2, life: 0.5, max: 0.5, size: 60, color: 'rgba(130,235,245,0.6)', kind: 'ring', gravity: 0 });
+    this.addFloater('SEAL BROKEN', seal.x + seal.w / 2, seal.y - 4, '#9ff0f2');
+    if (this.roomId === 'grotto' && this.seals.length && this.seals.every((s) => s.broken)) {
+      this.flags.grotto_open = true;
+      this.hint('Both tide seals are broken. The eastern gate opens.', 4.2);
+      this.flashScreen(0.4, '#9ff0f2');
+      Audio.play('gate');
+    } else {
+      this.hint('A tide seal breaks. Find the other.', 3);
+    }
+    if (this.onProgress) this.onProgress();
+  }
+
+  // Rune Nova: a radial rune blast bought at the Peddler's Wares.
+  runeNova(player) {
+    const cx = player.x;
+    const cy = player.y - 26;
+    const dmg = 16 + this.bonusDamage;
+    const R = 152;
+    for (const e of this.enemies) {
+      if (e.dead || e.spawnT > 0) continue;
+      if (Math.hypot(e.x - cx, e.y - e.h / 2 - cy) < R + 18) {
+        e.hurt(dmg, e.x >= cx ? 1 : -1, this);
+        this.hitSpark(boxOf(e), e.x >= cx ? 1 : -1, e, true);
+      }
+    }
+    for (const b of this.bosses) {
+      if (b.dead || b.state === 'dormant' || b.state === 'wake') continue;
+      const wb = b.weakBox();
+      const bx = wb.x + wb.w / 2;
+      const by = wb.y + wb.h / 2;
+      if (Math.hypot(bx - cx, by - cy) < R + Math.max(wb.w, wb.h) * 0.42) {
+        b.hurt(dmg, bx >= cx ? 1 : -1, this);
+        this.hitSpark(wb, bx >= cx ? 1 : -1, b, true);
+      }
+    }
+    for (const s of this.seals) {
+      if (!s.broken && Math.hypot(s.x + s.w / 2 - cx, s.y + s.h / 2 - cy) < R + 30) this.damageSeal(s, dmg, 1);
+    }
+    for (const pr of this.projectiles) if (pr.hostile && Math.hypot(pr.x - cx, pr.y - cy) < R) pr.dead = true;
+    this.particles.spawn({ x: cx, y: cy, life: 0.46, max: 0.46, size: R, color: 'rgba(170,235,255,0.8)', kind: 'ring', gravity: 0 });
+    this.particles.burst(cx, cy, 34, { color: '#bfe9ff', speed: 330, life: 0.65, gravity: 0, glow: true, size: 2.8 });
+    this.flashScreen(0.45, '#bfe9ff');
+    this.shake(7);
   }
 
   // The oath line on the HUD. It reads the real progression flags.
   objective() {
     if (!this.hasDash) return 'Find the rune in the Hollow Barrow';
     if (!this.flags.cairn) return 'Face the Cairn Warden in the Fallen Hall';
+    if (!this.flags.slag) return this.roomId === 'forge' ? 'Defeat the Slag Hound to open the stair' : 'Cross the Cinder Forge beyond the Fallen Hall';
     if (!this.flags.hrimnir) return this.roomId === 'root' ? 'Defeat Hrímnir, the Winter That Wakes' : 'Climb the Long Stair to Hrímnir';
     return 'Choose what the World Tree becomes';
   }
@@ -579,13 +873,14 @@ export class Game {
     });
     this.shake(2.5);
     recordBeastKill(this.study, enemy.type);
+    this.addShards(shardsForKill(this), enemy.x, enemy.y - enemy.h - 8, '#cfc0ff');
     if (this.onProgress) this.onProgress();
   }
 
   onPlayerHurt(amount) {
     this.shake(7);
     this.flashScreen(0.5, '#ff5a5a');
-    this.hitstop = 0.07;
+    if (!this.reduceMotion) this.hitstop = 0.07;
     this.particles.burst(this.player.x, this.player.y - 26, 14, {
       color: '#c34a4a', speed: 170, life: 0.6, gravity: 420, size: 2.6,
     });
@@ -610,24 +905,44 @@ export class Game {
     });
   }
 
-  startBossFight(boss) {
+  startBossFight(boss, opts = {}) {
     this.bossFight = boss;
     const [a, b] = boss.arena;
     this.gates = [
       { x: a - 26, y: 0, w: 26, h: this.room.h, kind: 'gate' },
       { x: b + 26, y: 0, w: 26, h: this.room.h, kind: 'gate' },
     ];
+    Audio.setMood('boss');
+    if (opts.resume) return;
     this.roomBanner = 0;
     this.message = null;
     this.flashScreen(0.35, '#ff9a7a');
     this.shake(10);
-    Audio.setMood('boss');
     Audio.play('gate');
-    const sceneKey = 'boss:' + boss.type;
-    if (!this.storySeen.has(sceneKey)) {
-      this.storySeen.add(sceneKey);
-      this.pendingCinematic = { kind: boss.type === 'cairn' ? 'bossCairn' : 'bossHrimnir', boss };
+    if (boss.type === 'cairn' || boss.type === 'hrimnir') {
+      const sceneKey = 'boss:' + boss.type;
+      if (!this.storySeen.has(sceneKey)) {
+        this.storySeen.add(sceneKey);
+        this.pendingCinematic = { kind: boss.type === 'cairn' ? 'bossCairn' : 'bossHrimnir', boss };
+      }
+    } else {
+      Audio.play('bossRoar');
+      this.hint(`${boss.name} — ${boss.subtitle}`, 3.6);
     }
+    if (this.onProgress) this.onProgress();
+  }
+
+  // The guardian crossed into its second fury: remember this spot.
+  onBossCheckpoint(boss) {
+    if (!boss || boss.dead) return;
+    this.bossCheckpoint = { room: this.roomId, type: boss.type };
+    const x = Math.max((boss.arena[0] || 0) + 70, 70);
+    this.safePoint = { x, y: boss.y, room: this.roomId };
+    this.hint('CHECKPOINT — the guardian enters its second fury. You will rise here.', 4.4);
+    this.addFloater('CHECKPOINT', this.player.x, this.player.y - 64, '#ffe6b8');
+    Audio.play('checkpoint');
+    this.particles.burst(this.player.x, this.player.y - 30, 26, { color: '#ffe6b8', speed: 120, life: 1.1, gravity: -50, glow: true, size: 2.6 });
+    this.flashScreen(0.3, '#ffe6b8');
     if (this.onProgress) this.onProgress();
   }
 
@@ -638,7 +953,7 @@ export class Game {
     this.hazardFx = [];
     this.projectiles = this.projectiles.filter((pr) => !pr.hostile);
     this.bossFight = null;
-    this.hitstop = 0.2;
+    if (!this.reduceMotion) this.hitstop = 0.2;
     recordBeastKill(this.study, boss.type);
     Audio.setMood('explore');
     if (boss.type === 'cairn') {
@@ -648,12 +963,27 @@ export class Game {
       this.hint("WOLF'S LEAP — press jump again in the air.", 5);
       this.safePoint = { x: boss.x - 100, y: 460, room: 'hall' };
       Audio.play('rune');
+    } else if (boss.type === 'slag') {
+      this.flags.slag = true;
+      this.safePoint = { x: Math.max(1140, Math.min(boss.x - 160, this.room.w - 90)), y: boss.y, room: 'forge' };
+      this.hint('The Slag Hound cools. The stair door wakes and opens.', 4.4);
+      this.flashScreen(0.4, '#ffc27a');
+      Audio.play('rune');
+    } else if (boss.type === 'abbess') {
+      this.flags.abbess = true;
+      this.safePoint = { x: Math.max(160, Math.min(boss.x - 140, this.room.w - 90)), y: boss.y, room: 'vault' };
+      this.hint('The Tidebound Abbess is laid to rest. The vault falls quiet.', 4.4);
+      this.flashScreen(0.4, '#cfe0ff');
+      Audio.play('rune');
     } else {
       this.flags.hrimnir = true;
       this.safePoint = { x: boss.x - 200, y: 500, room: 'root' };
       if (this.onEnding) this.onEnding();
       Audio.setMood('ending');
     }
+    const drop = { cairn: 6, hrimnir: 10, slag: 5, abbess: 5 }[boss.type] || 0;
+    if (drop) this.addShards(drop, boss.x, boss.y - boss.h - 12, boss.type === 'slag' ? '#ffc27a' : boss.type === 'abbess' ? '#bfe0ff' : '#cfc0ff');
+    this.bossCheckpoint = null;
     if (this.onProgress) this.onProgress();
   }
 
@@ -748,18 +1078,30 @@ export class Game {
 
   checkHazards() {
     const p = this.player;
-    const hz = hazardOverlap(boxOf(p), this.room);
-    if (!hz) return false;
-    if (hz.kind === 'water') {
-      p.hurt(1, p.x, this);
-      Audio.play('splash');
-      this.particles.burst(p.x, p.y - 6, 26, { color: '#8fe6f2', speed: 190, life: 0.85, gravity: 520, size: 2.8, glow: true });
-      this.teleportSafe();
+    const pb = boxOf(p);
+    for (const hz of this.room.hazards || []) {
+      if (hz.kind === 'updraft') continue;
+      if (hz.kind === 'flame' && !this.flameActive(hz)) continue;
+      if (!aabb(pb, hz)) continue;
+      if (hz.kind === 'water' || hz.kind === 'lava') {
+        p.hurt(1, p.x, this);
+        Audio.play(hz.kind === 'lava' ? 'burn' : 'splash');
+        const col = hz.kind === 'lava' ? '#ffb066' : '#8fe6f2';
+        this.particles.burst(p.x, p.y - 6, 26, { color: col, speed: 190, life: 0.85, gravity: 520, size: 2.8, glow: true });
+        this.teleportSafe();
+        return true;
+      }
+      if (hz.kind === 'flame') {
+        p.hurt(1, hz.x + hz.w / 2, this);
+        p.vy = -380;
+        this.particles.burst(p.x, p.y - 20, 14, { color: '#ffb066', speed: 160, life: 0.5, gravity: -80, glow: true, size: 2.6 });
+        return true;
+      }
+      p.hurt(1, p.x + p.facing, this);
+      p.vy = -420;
       return true;
     }
-    p.hurt(1, p.x + p.facing, this);
-    p.vy = -420;
-    return true;
+    return false;
   }
 
   teleportSafe() {
@@ -793,15 +1135,25 @@ export class Game {
   }
 
   dashBurst(player) {
-    this.particles.burst(player.x - player.facing * 10, player.y - 22, 10, {
-      color: 'rgba(180,230,255,0.6)', speed: 130, life: 0.32, gravity: 0, size: 3, glow: true,
+    const style = this.playerLook?.dash || 'steel';
+    const col = style === 'ember' ? 'rgba(255,160,90,0.72)' : style === 'aurora' ? 'rgba(150,255,210,0.64)' : 'rgba(180,230,255,0.6)';
+    this.particles.burst(player.x - player.facing * 10, player.y - 24, 12, {
+      color: col, speed: 140, life: 0.36, gravity: 0, size: 3, glow: true,
     });
+    if (style === 'ember') {
+      this.particles.burst(player.x, player.y - 22, 8, { color: '#ff8a3d', speed: 150, life: 0.55, gravity: -150, size: 2.4, glow: true });
+    } else if (style === 'aurora') {
+      this.particles.burst(player.x, player.y - 22, 8, { color: '#8fe8c4', speed: 140, life: 0.6, gravity: -40, size: 2.4, glow: true });
+      this.particles.burst(player.x, player.y - 22, 5, { color: '#c3a8ff', speed: 110, life: 0.6, gravity: -70, size: 2.2, glow: true });
+    }
   }
 
   dashGhost(player) {
+    const style = this.playerLook?.dash || 'steel';
+    const col = style === 'ember' ? 'rgba(255,150,80,0.34)' : style === 'aurora' ? 'rgba(140,255,210,0.3)' : 'rgba(160,220,255,0.28)';
     this.particles.spawn({
       x: player.x, y: player.y, life: 0.22, max: 0.22, size: 16, kind: 'ghost',
-      color: 'rgba(160,220,255,0.28)', gravity: 0, vx: 0, vy: 0, state: { facing: player.facing, t: this.time, state: 'dash' },
+      color: col, gravity: 0, vx: 0, vy: 0, state: { facing: player.facing, t: this.time, state: 'dash', look: this.playerLook },
     });
   }
 
@@ -869,12 +1221,14 @@ export class Game {
   }
 
   shake(mag) {
+    if (this.reduceMotion) return;
     this.shakeMag = Math.max(this.shakeMag, mag);
     this.shakeT = Math.max(this.shakeT, 0.26);
   }
 
   flashScreen(a, color) {
-    this.flashT = Math.max(this.flashT, a * 0.75);
+    const k = this.reduceFlashing ? 0.22 : 1;
+    this.flashT = Math.max(this.flashT, a * 0.75 * k);
     this.flashColor = color;
   }
 
@@ -929,10 +1283,20 @@ export class Game {
       lights.push({ x: p.x, y: p.y - 26, r: 145, color: low ? '#9fc8d8' : '#bfe4f2', strength: 0.58, flicker: false, bloom: 0.055 });
       if (p.axe) lights.push({ x: p.axe.x, y: p.axe.y, r: 68, color: '#cfe8f8', strength: 0.55, flicker: false, bloom: 0.12 });
     }
+    for (const s of this.seals) {
+      if (!s.broken) lights.push({ x: s.x + s.w / 2, y: s.y + s.h / 2, r: 112, color: '#7fe9ff', strength: 0.7, flicker: true, bloom: 0.14 });
+    }
+    for (const hz of this.room.hazards || []) {
+      if (hz.kind === 'flame' && this.flameActive(hz)) {
+        lights.push({ x: hz.x + hz.w / 2, y: hz.y + hz.h / 2, r: 124, color: '#ff9a52', strength: 0.82, flicker: true, bloom: 0.16 });
+      }
+    }
     for (const pr of this.projectiles) lights.push({ x: pr.x, y: pr.y, r: 64, color: pr.color, strength: 0.7, flicker: false, bloom: 0.14 });
+    const bossGlow = { cairn: [134, '#6fe4ff'], hrimnir: [110, '#ff9ab8'], slag: [58, '#ff9a52'], abbess: [100, '#8fd8ff'] };
     for (const b of this.bosses) {
       if (b.dead) continue;
-      lights.push({ x: b.x, y: b.y - (b.type === 'cairn' ? 124 : 150), r: 150, color: b.type === 'cairn' ? '#6fe4ff' : '#ff9ab8', strength: 0.62, flicker: false, bloom: 0.12 });
+      const gl = bossGlow[b.type] || [120, '#ffd0a0'];
+      lights.push({ x: b.x, y: b.y - gl[0], r: 150, color: gl[1], strength: 0.62, flicker: false, bloom: 0.12 });
     }
     return lights;
   }
@@ -969,6 +1333,7 @@ export class Game {
       drawDoor(ctx, d, this.time, locked);
     }
     drawDecor(ctx, this.room, this.time);
+    for (const s of this.seals) if (!s.broken) drawSeal(ctx, s, this.time, this.room.palette);
     for (const l of this.room.lore) drawLoreStele(ctx, l, this.time, this.room.palette);
     if (this.room.shrine) drawShrine(ctx, this.room.shrine, this.time, this.bossFight ? false : true);
 
@@ -983,6 +1348,19 @@ export class Game {
     this.player.draw(ctx, this);
     this.drawGates(ctx);
     this.particles.draw(ctx, camShake);
+    for (const f of this.floating) {
+      const a = clamp(1 - f.t / f.life, 0, 1);
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, a * 2.2);
+      ctx.font = `700 ${f.size || 13}px 'Cinzel', Palatino, Georgia, serif`;
+      ctx.textAlign = 'center';
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(6,10,16,0.85)';
+      ctx.strokeText(f.text, f.x, f.y);
+      ctx.fillStyle = f.color || '#ffe6b8';
+      ctx.fillText(f.text, f.x, f.y);
+      ctx.restore();
+    }
     ctx.restore();
 
     if (this.wildlife) this.wildlife.drawFront(ctx, camShake, this.time);
@@ -1002,14 +1380,14 @@ export class Game {
     }
     if (cinematic) return;
     if (!this.player.dead && this.player.hp / Math.max(1, this.player.hpMax) < 0.34) {
-      const pulse = 0.14 + Math.sin(this.time * 5) * 0.06;
+      const pulse = this.reduceFlashing ? 0.12 : 0.14 + Math.sin(this.time * 5) * 0.06;
       const lg = ctx.createRadialGradient(W / 2, H / 2, H * 0.32, W / 2, H / 2, H * 0.92);
       lg.addColorStop(0, 'rgba(120,10,20,0)');
       lg.addColorStop(1, `rgba(150,16,28,${pulse})`);
       ctx.fillStyle = lg;
       ctx.fillRect(0, 0, W, H);
     }
-    drawGrain(ctx, this.time);
+    if (!this.reduceMotion) drawGrain(ctx, this.time);
     if (this.flashT > 0.01) {
       ctx.save();
       ctx.globalAlpha = this.flashT;
