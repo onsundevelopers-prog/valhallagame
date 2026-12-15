@@ -234,6 +234,16 @@ export class Enemy {
   }
 
   updateWisp(dt, game, p, dx, dy) {
+    if (this.state === 'alert') {
+      this.alertT -= dt;
+      this.vx *= 0.82;
+      this.vy *= 0.82;
+      if (this.alertT <= 0) {
+        this.state = 'idle';
+        this.stateT = 0;
+      }
+      return;
+    }
     const targetY = this.homeY - 60 + Math.sin(this.t * 1.6) * 14;
     this.vx = clamp(dx * 0.6, -this.speed, this.speed) * (this.aggro ? 1 : 0.3);
     this.vy = clamp((targetY - this.y) * 2.2, -90, 90);

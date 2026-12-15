@@ -383,3 +383,107 @@ export const ROOMS = {
 export const ROOM_ORDER = ['strand', 'pass', 'barrow', 'fen', 'hall', 'stair', 'root'];
 
 export const ROOM_NAMES = Object.fromEntries(Object.entries(ROOMS).map(([k, v]) => [k, v.name]));
+
+// Rooms whose weather and light come from lamps, fires and runes rather than sky.
+export const INDOOR_ROOMS = new Set(['barrow', 'hall', 'root']);
+
+// Travellers with real schedules: they keep to a range by day, draw close to
+// their fire at night, pause to think, and greet the oath-keeper when near.
+export const ROOM_NPCS = {
+  strand: [{
+    id: 'strand:sighvat', name: 'Sighvat the Unhoused', kind: 'skald',
+    x: 318, y: 480, range: [250, 540], nightRange: [250, 372], speed: 30,
+    lines: {
+      day: [
+        'The sea gave me back three times. I stopped counting it as luck.',
+        'East is the Ashen Pass. The dead there are older and less polite.',
+        'Read the stones. Then open the Study with C and commit what you read to memory.',
+      ],
+      night: [
+        'Night is when the shore remembers. Keep near the flame.',
+        'A rune stone lies east of here. The Study keeps whatever you learn.',
+      ],
+    },
+  }],
+  pass: [{
+    id: 'pass:aslaug', name: 'Aslaug Ash-Cloaked', kind: 'pilgrim',
+    x: 268, y: 440, range: [78, 392], nightRange: [80, 250], speed: 26,
+    palette: ['#6b3d2c', '#2a1712', '#d9a06a'],
+    lines: {
+      day: [
+        'The black teeth take the careless. Jump the fire, not the rock.',
+        'Beyond the high ledges lies the Hollow Barrow. Something cold shines inside.',
+        'A quick step through danger is worth ten careful ones. The rune is in the barrow.',
+      ],
+      night: [
+        'Ash keeps the heat of the day. Stand close a moment.',
+        'The barrow is east and up. The fen is east and down. Choose your cold.',
+      ],
+    },
+  }],
+  barrow: [{
+    id: 'barrow:scholar', name: 'The Hollow Scholar', kind: 'shade',
+    x: 1270, y: 440, range: [1215, 1315], nightRange: [1215, 1315], speed: 14,
+    lines: {
+      day: [
+        'I studied the runes until my name wore out. You may call me Scholar.',
+        'Press ENTER in the Study to turn what you have found into insight. Two entries wake the first boon.',
+        'The Cairn Warden guards the Fallen Hall. It fears nothing but a patient axe.',
+      ],
+      night: [
+        'The dead do not sleep. We simply stop being interesting to the dark.',
+        'The Study is open to you at any hour. Press C.',
+      ],
+    },
+  }],
+  fen: [{
+    id: 'fen:eyvind', name: 'Eyvind of the Reeds', kind: 'pilgrim',
+    x: 760, y: 480, range: [720, 940], nightRange: [720, 860], speed: 24,
+    palette: ['#3c5144', '#15211a', '#b9d38f'],
+    lines: {
+      day: [
+        'The fen keeps what fire leaves. Lamplight, names, whole kingdoms.',
+        'Water bites, then sets you back on safe ground. Do not trust the green still places.',
+        'The Fallen Hall is east. The Warden inside has been counting the same stones for a hundred winters.',
+      ],
+      night: [
+        'If the water calls your name, do not answer. It has not earned the favour.',
+        'The reeds lean east when a storm is coming. They are leaning now.',
+      ],
+    },
+  }],
+  hall: [{
+    id: 'hall:bruni', name: 'Bruni the Hearth-Tender', kind: 'skald',
+    x: 286, y: 460, range: [90, 405], nightRange: [120, 380], speed: 28,
+    palette: ['#7a4a2b', '#2a160d', '#f0bf7a'],
+    lines: {
+      day: [
+        'I keep the hearth warm for guests who stopped arriving.',
+        'The Warden sits at the east end. Strike the rune at its heart, and mind the red cracks in the floor.',
+        'When it falls, the Long Stair opens. Wear warm boots.',
+      ],
+      night: [
+        'Even a cold hall remembers fire. Sit a moment. The shrine remembers you.',
+        'The Warden built itself out of graves. It wants the oath you are carrying.',
+      ],
+    },
+  }],
+  stair: [{
+    id: 'stair:vedr', name: 'Vedr the Vigil', kind: 'skald',
+    x: 1318, y: 60, range: [1292, 1348], nightRange: [1292, 1348], speed: 18,
+    palette: ['#555c8c', '#1b1f3c', '#cfd8ff'],
+    lines: {
+      day: [
+        'Every step up here costs a year. I paid mine gladly.',
+        'The root is beyond that door. Hrímnir is already awake. It has been awake since before the gods left.',
+        'Bring mead. Bring nerve. When the roof falls, keep moving.',
+      ],
+      night: [
+        'The tree still breathes. Listen. Barely, but it breathes.',
+        'Hrímnir eats endings. Do not let it swallow yours.',
+      ],
+    },
+  }],
+};
+
+export const ROOM_TRAVELLER_COUNT = Object.values(ROOM_NPCS).reduce((n, list) => n + list.length, 0);

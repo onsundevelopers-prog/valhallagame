@@ -1,5 +1,7 @@
 // Keyboard + gamepad input with per-frame "pressed" edges.
 
+import { W, H } from './core.js';
+
 const BINDINGS = {
   left: ['ArrowLeft', 'KeyA'],
   right: ['ArrowRight', 'KeyD'],
@@ -7,10 +9,11 @@ const BINDINGS = {
   down: ['ArrowDown', 'KeyS'],
   jump: ['Space', 'KeyZ'],
   attack: ['KeyJ', 'KeyX'],
-  dash: ['ShiftLeft', 'ShiftRight', 'KeyK', 'KeyC'],
+  dash: ['ShiftLeft', 'ShiftRight', 'KeyK'],
   throw: ['KeyF', 'KeyQ'],
   heal: ['KeyL', 'KeyV'],
   interact: ['KeyE'],
+  study: ['KeyC', 'KeyU'],
   map: ['Tab', 'KeyM'],
   pause: ['Escape', 'KeyP'],
   confirm: ['Enter', 'KeyE', 'KeyJ', 'Space'],
@@ -35,7 +38,7 @@ class InputManager {
     this.gamepadIndex = null;
     this.padPrev = [];
     this.anyKeyPressed = false;
-    this.pointer = { x: 0, y: 0, clicked: false };
+    this.pointer = { x: 0, y: 0, clicked: false, justClicked: false };
   }
 
   init(target = window) {
@@ -83,16 +86,17 @@ class InputManager {
     if (canvas) {
       const toLocal = (ev) => {
         const r = canvas.getBoundingClientRect();
-        this.pointer.x = ((ev.clientX - r.left) / r.width) * canvas.width;
-        this.pointer.y = ((ev.clientY - r.top) / r.height) * canvas.height;
+        // Logical 960x540 space, independent of the backing-store render scale.
+        this.pointer.x = ((ev.clientX - r.left) / r.width) * W;
+        this.pointer.y = ((ev.clientY - r.top) / r.height) * H;
       };
       canvas.addEventListener('pointermove', toLocal);
       canvas.addEventListener('pointerdown', (ev) => {
         toLocal(ev);
         this.pointer.clicked = true;
         this.anyKeyPressed = true;
-        this.queue.add('confirm');
-        this.queue.add('click');
+        canvas.focus({ preventScroll: true });
+        ev.preventDefault();
       });
     }
   }
@@ -136,6 +140,7 @@ class InputManager {
     this.released = this.releaseQueue;
     this.queue = new Set();
     this.releaseQueue = new Set();
+    this.pointer.justClicked = this.pointer.clicked;
     this.pointer.clicked = false;
   }
 

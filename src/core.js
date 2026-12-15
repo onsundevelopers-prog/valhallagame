@@ -4,6 +4,10 @@ export const W = 960;
 export const H = 540;
 export const TAU = Math.PI * 2;
 
+// Bundled fonts: Cinzel for carved display lettering, Cormorant for voice and body.
+export const DISPLAY_FONT = "'Cinzel', 'Iowan Old Style', 'Palatino Linotype', Palatino, Georgia, serif";
+export const BODY_FONT = "'Cormorant Garamond', 'Iowan Old Style', 'Palatino Linotype', Palatino, Georgia, serif";
+
 export const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 export const lerp = (a, b, t) => a + (b - a) * t;
 export const damp = (a, b, lambda, dt) => lerp(a, b, 1 - Math.exp(-lambda * dt));
@@ -150,19 +154,24 @@ export function bone(ctx, ax, ay, bx, by, w0, w1, fill, outline, lw = 1) {
 export function text(ctx, str, x, y, opts = {}) {
   const {
     size = 18,
-    font = "'Iowan Old Style', 'Palatino Linotype', Palatino, Georgia, serif",
+    font = null,
     color = '#e8e2d4',
     align = 'left',
     baseline = 'alphabetic',
-    weight = '400',
+    weight = '500',
     spacing = 0,
     alpha = 1,
     shadow = null,
     italic = false,
+    display = false,
   } = opts;
+  // Headings and tracked labels use the display face unless explicitly set.
+  const useDisplay = display || weight === '300' || weight === '600' || (!font && !italic && spacing >= 3.5 && size >= 14);
+  const family = font || (useDisplay ? DISPLAY_FONT : BODY_FONT);
+  const faceWeight = useDisplay && (weight === '300' || weight === '400') ? '400' : weight;
   ctx.save();
   ctx.globalAlpha *= alpha;
-  ctx.font = `${italic ? 'italic ' : ''}${weight} ${size}px ${font}`;
+  ctx.font = `${italic ? 'italic ' : ''}${faceWeight} ${size}px ${family}`;
   ctx.textAlign = align;
   ctx.textBaseline = baseline;
   // The shadow must use the same spacing as the letters, or a spaced heading
@@ -192,7 +201,7 @@ export function text(ctx, str, x, y, opts = {}) {
 
 export function wrapText(ctx, str, maxWidth, size = 18, font = null) {
   ctx.save();
-  ctx.font = `${size}px ${font || "'Iowan Old Style', Palatino, Georgia, serif"}`;
+  ctx.font = `500 ${size}px ${font || BODY_FONT}`;
   const words = str.split(' ');
   const lines = [];
   let line = '';

@@ -394,7 +394,7 @@ function drawDeadTree(ctx, x, groundY, h, lean, color, alpha, seed) {
   ctx.restore();
 }
 
-function drawWorldTree(ctx, x, y, scale, pal, alpha, time) {
+export function drawWorldTree(ctx, x, y, scale, pal, alpha, time) {
   ctx.save();
   ctx.globalAlpha = alpha;
   ctx.strokeStyle = rgba(pal.rim, 0.7);
@@ -700,23 +700,48 @@ export function drawHazards(ctx, room, time) {
     if (hz.kind === 'water') {
       ctx.save();
       const g = ctx.createLinearGradient(0, hz.y, 0, hz.y + hz.h);
-      g.addColorStop(0, rgba(mixHex(pal.rockDeep, '#0b1a1e', 0.4), 0.92));
-      g.addColorStop(1, '#05090b');
+      g.addColorStop(0, rgba(mixHex(pal.rockDeep, '#0b2428', 0.55), 0.93));
+      g.addColorStop(0.35, rgba(mixHex(pal.rockDeep, pal.accent, 0.12), 0.94));
+      g.addColorStop(1, '#040709');
       ctx.fillStyle = g;
       ctx.fillRect(hz.x, hz.y + 2, hz.w, hz.h);
-      ctx.beginPath();
-      ctx.moveTo(hz.x, hz.y + 3);
-      for (let x = hz.x; x <= hz.x + hz.w; x += 8) {
-        ctx.lineTo(x, hz.y + Math.sin(x * 0.06 + time * 1.6) * 2.5);
+      // reflected glow mirrored under the surface
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const refl = ctx.createLinearGradient(0, hz.y + 2, 0, hz.y + hz.h);
+      refl.addColorStop(0, rgba(pal.accent, 0.16));
+      refl.addColorStop(0.5, rgba(pal.accent, 0.03));
+      refl.addColorStop(1, rgba(pal.accent, 0));
+      ctx.fillStyle = refl;
+      ctx.fillRect(hz.x, hz.y + 2, hz.w, hz.h);
+      ctx.restore();
+      // layered moving crests
+      for (let layer = 0; layer < 2; layer++) {
+        ctx.beginPath();
+        ctx.moveTo(hz.x, hz.y + 4 + layer * 5);
+        for (let x = hz.x; x <= hz.x + hz.w; x += 6) {
+          const w = Math.sin(x * 0.055 + time * (1.5 + layer * 0.7) + layer * 2.1) * (2.2 - layer * 0.6);
+          ctx.lineTo(x, hz.y + 3 + layer * 5 + w);
+        }
+        ctx.strokeStyle = rgba(layer === 0 ? pal.accent : pal.rim, layer === 0 ? 0.38 : 0.16);
+        ctx.lineWidth = layer === 0 ? 2 : 1.2;
+        ctx.stroke();
       }
-      ctx.strokeStyle = rgba(pal.accent, 0.3);
-      ctx.lineWidth = 2;
-      ctx.stroke();
-      for (let i = 0; i < 8; i++) {
-        const gx = hz.x + ((i * 37 + time * 12) % hz.w);
-        ctx.fillStyle = rgba(pal.rim, 0.12 + Math.sin(time * 2 + i) * 0.06);
-        ctx.fillRect(gx, hz.y + 6 + (i % 3) * 8, 12, 1.5);
+      // glints drifting along the current
+      for (let i = 0; i < 12; i++) {
+        const gx = hz.x + ((i * 41 + time * (10 + (i % 4) * 4)) % hz.w);
+        const gy = hz.y + 8 + (i % 5) * 8;
+        const a = 0.1 + Math.max(0, Math.sin(time * 2.2 + i * 1.7)) * 0.22;
+        ctx.fillStyle = rgba(pal.rim, a);
+        ctx.fillRect(gx, gy + Math.sin(time * 1.8 + i) * 1.2, 9 + (i % 3) * 5, 1.4);
       }
+      // low mist over the water line
+      const mist = ctx.createLinearGradient(0, hz.y - 8, 0, hz.y + 22);
+      mist.addColorStop(0, rgba(pal.fog, 0));
+      mist.addColorStop(0.45, rgba(pal.fog, 0.1));
+      mist.addColorStop(1, rgba(pal.fog, 0));
+      ctx.fillStyle = mist;
+      ctx.fillRect(hz.x - 10, hz.y - 8, hz.w + 20, 32);
       ctx.restore();
     } else {
       ctx.save();
@@ -1400,32 +1425,110 @@ export function drawGrain(ctx, time) {
     }
     g.putImageData(img, 0, 0);
     drawGrain.cache = c;
+    drawGrain.pattern = ctx.createPattern(c, 'repeat');
   }
   ctx.save();
   ctx.globalCompositeOperation = 'overlay';
   ctx.globalAlpha = 0.55;
   const ox = (time * 37) % 256;
   const oy = (time * 61) % 256;
-  for (let x = -256; x < W + 256; x += 256) {
-    for (let y = -256; y < H + 256; y += 256) {
-      ctx.drawImage(drawGrain.cache, x + ox, y + oy);
-    }
-  }
+  // One repeating overlay fill instead of a grid of tile draws.
+  ctx.translate(ox, oy);
+  ctx.fillStyle = drawGrain.pattern;
+  ctx.fillRect(-256, -256, W + 512, H + 512);
   ctx.restore();
 }
 
-export function drawGrade(ctx, room) {
+export function drawGrade(ctx, room, dayPhase = 0.5, indoor = false) {
   const pal = room.palette;
+  const day = clamp((dayPhase - 0.25) / 0.5, 0, 1);
+  const daylight = Math.sin(day * Math.PI);
+  const night = indoor ? 0.2 : 1 - daylight;
+  const twilight = indoor ? 0 : Math.sin(clamp(day, 0, 1) * Math.PI * 2) ** 2 * (daylight < 0.55 ? 1 : 0);
   ctx.save();
   ctx.globalCompositeOperation = 'multiply';
   ctx.fillStyle = rgba(pal.grade, pal.gradeA ?? 0.15);
   ctx.fillRect(0, 0, W, H);
+  ctx.globalCompositeOperation = 'multiply';
+  ctx.fillStyle = rgba('#173352', night * 0.24);
+  ctx.fillRect(0, 0, W, H);
   ctx.globalCompositeOperation = 'soft-light';
+  if (twilight > 0.01) {
+    const tg = ctx.createLinearGradient(0, 0, 0, H);
+    tg.addColorStop(0, rgba('#ff9a62', twilight * 0.24));
+    tg.addColorStop(0.6, rgba('#ffb070', twilight * 0.06));
+    tg.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = tg;
+    ctx.fillRect(0, 0, W, H);
+  }
   const g = ctx.createRadialGradient(W * 0.5, H * 0.35, 40, W * 0.5, H * 0.4, H);
   g.addColorStop(0, rgba(pal.rim, 0.1));
   g.addColorStop(1, 'rgba(0,0,0,0)');
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, W, H);
+  ctx.restore();
+}
+
+// Half-resolution light buffer: darkness is erased around torches, shrines,
+// the player, hazards and projectiles, then a soft colour bloom is added on top.
+const LW = 480;
+const LH = 270;
+let lightBuf = null;
+let lightCtx = null;
+
+export function drawDynamicLighting(ctx, room, cam, time, lights, dayPhase = 0.5, indoor = false) {
+  if (!lights || !lights.length) return;
+  if (!lightBuf) {
+    lightBuf = makeCanvas(LW, LH);
+    lightCtx = lightBuf.getContext('2d');
+  }
+  const g = lightCtx;
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.globalCompositeOperation = 'source-over';
+  g.clearRect(0, 0, LW, LH);
+  const day = clamp((dayPhase - 0.25) / 0.5, 0, 1);
+  const daylight = Math.sin(day * Math.PI);
+  const night = indoor ? 0.75 : 1 - daylight * 0.75;
+  const darkness = indoor ? 0.36 + night * 0.13 : 0.14 + night * 0.34;
+  g.fillStyle = `rgba(3,7,14,${clamp(darkness, 0, 0.62)})`;
+  g.fillRect(0, 0, LW, LH);
+  g.globalCompositeOperation = 'destination-out';
+  const sx = (x) => (x - cam.x) * 0.5;
+  const sy = (y) => (y - cam.y) * 0.5;
+  for (const l of lights) {
+    const lx = sx(l.x);
+    const ly = sy(l.y);
+    const r = l.r * 0.5;
+    if (lx < -r || lx > LW + r || ly < -r || ly > LH + r) continue;
+    const flick = l.flicker ? 0.9 + Math.sin(time * 9 + l.x * 0.3) * 0.06 + Math.sin(time * 15 + l.y) * 0.04 : 1;
+    const rad = Math.max(8, r * flick);
+    const grd = g.createRadialGradient(lx, ly, 1, lx, ly, rad);
+    const a = clamp((l.strength ?? 1) * 0.92, 0, 1);
+    grd.addColorStop(0, `rgba(0,0,0,${a})`);
+    grd.addColorStop(0.45, `rgba(0,0,0,${a * 0.55})`);
+    grd.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = grd;
+    g.fillRect(lx - rad, ly - rad, rad * 2, rad * 2);
+  }
+  ctx.save();
+  ctx.imageSmoothingEnabled = true;
+  ctx.drawImage(lightBuf, 0, 0, W, H);
+  // coloured light bloom in the same places
+  ctx.globalCompositeOperation = 'lighter';
+  for (const l of lights) {
+    const x = l.x - cam.x;
+    const y = l.y - cam.y;
+    const r = l.r;
+    if (x < -r || x > W + r || y < -r || y > H + r) continue;
+    const flick = l.flicker ? 0.9 + Math.sin(time * 9 + l.x * 0.3) * 0.08 : 1;
+    const grd = ctx.createRadialGradient(x, y, 2, x, y, r);
+    const a = (l.bloom ?? 0.1) * flick;
+    grd.addColorStop(0, rgba(l.color || '#ffd28a', a));
+    grd.addColorStop(0.5, rgba(l.color || '#ffd28a', a * 0.35));
+    grd.addColorStop(1, rgba(l.color || '#ffd28a', 0));
+    ctx.fillStyle = grd;
+    ctx.fillRect(x - r, y - r, r * 2, r * 2);
+  }
   ctx.restore();
 }
 
@@ -1570,13 +1673,22 @@ export class Weather {
     this.flakes = [];
     this.mode = 'snow';
     this.intensity = 1;
+    this.intensityTarget = 1;
     this.t = 0;
+    this.wind = 0;
+    this.windTarget = 0;
+    this.gustT = 0;
   }
 
   setMode(mode) {
     this.mode = mode;
     this.flakes.length = 0;
-    const n = mode === 'snow' ? 150 : mode === 'ash' ? 110 : mode === 'embers' ? 80 : 70;
+    this.intensity = 1;
+    this.intensityTarget = 1;
+    this.wind = 0;
+    this.windTarget = 0;
+    this.gustT = 0;
+    const n = mode === 'snow' ? 170 : mode === 'ash' ? 125 : mode === 'embers' ? 90 : 80;
     for (let i = 0; i < n; i++) this.flakes.push(this.make(true));
   }
 
@@ -1594,12 +1706,22 @@ export class Weather {
 
   update(dt, cam) {
     this.t += dt;
+    // A slow living rhythm: gusts build and fade, flurries thicken and thin.
+    this.gustT -= dt;
+    if (this.gustT <= 0) {
+      this.gustT = 6 + Math.random() * 9;
+      this.intensityTarget = 0.68 + Math.random() * 0.55;
+      this.windTarget = (Math.random() - 0.5) * 2.4;
+    }
+    this.intensity += (this.intensityTarget - this.intensity) * Math.min(1, dt * 0.6);
+    this.wind += (this.windTarget - this.wind) * Math.min(1, dt * 0.5);
     const mul = this.mode === 'embers' ? -1 : 1;
+    const speedK = 0.7 + this.intensity * 0.45;
 
     for (const f of this.flakes) {
-      const gust = Math.sin(this.t * 0.6 + f.ph) * 0.6;
-      f.x += (f.vx + gust) * dt * 60;
-      f.y += f.vy * mul * dt * 60;
+      const gust = Math.sin(this.t * 0.6 + f.ph) * 0.6 + this.wind;
+      f.x += (f.vx * speedK + gust) * dt * 60;
+      f.y += f.vy * mul * speedK * dt * 60;
       f.x -= cam.dx * 0.35;
       f.y -= cam.dy * 0.2;
       if (f.y > H + 10 || f.y < -20) Object.assign(f, this.make(false));
@@ -1612,8 +1734,10 @@ export class Weather {
     ctx.save();
     if (this.mode === 'foggy') return ctx.restore();
     const color = this.mode === 'snow' ? '#e8f3fa' : this.mode === 'ash' ? '#c9b6a8' : this.mode === 'embers' ? '#ffb066' : '#cfe3d6';
-    for (const f of this.flakes) {
-      const flicker = this.mode === 'embers' ? 0.6 + Math.sin(this.t * 6 + f.ph) * 0.4 : 1;
+    const active = Math.min(this.flakes.length, Math.ceil(this.flakes.length * clamp(this.intensity, 0.45, 1.25)));
+    for (let i = 0; i < active; i++) {
+      const f = this.flakes[i];
+      const flicker = this.mode === 'embers' ? 0.6 + Math.sin(this.t * 6 + f.ph) * 0.4 : 1 * clamp(0.6 + this.intensity * 0.5, 0.6, 1.1);
       ctx.globalAlpha = f.a * flicker;
       ctx.fillStyle = color;
       if (this.mode === 'embers') {

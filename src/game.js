@@ -4,17 +4,22 @@ import {
   W, H, TAU, clamp, lerp, damp, rand, randInt, rgba, easeOutCubic,
   aabb, makeCanvas,
 } from './core.js';
-import { ROOMS, ROOM_NAMES } from './rooms.js';
+import { ROOMS, ROOM_NAMES, ROOM_NPCS, INDOOR_ROOMS } from './rooms.js';
 import { Player } from './player.js';
 import { Enemy, Projectile } from './entities.js';
 import { Boss } from './bosses.js';
 import { Input } from './input.js';
 import { Audio } from './audio.js';
 import { moveEntity, groundCheck, boxOf, hazardOverlap } from './world.js';
+import { Traveller, AmbientLife } from './life.js';
+import {
+  createStudyState, normalizeStudy, recordLoreFound, recordBeastSeen, recordBeastKill,
+  recordTalked, getStudyBonuses, insightOf,
+} from './study.js';
 import {
   drawBackdrop, drawTerrain, drawHazards, drawDecor, drawFogBanks, drawGrade,
   drawVignette, drawGrain, drawForeground, drawShrine, drawDoor,
-  drawPickup, drawLoreStele, Particles, Weather,
+  drawPickup, drawLoreStele, Particles, Weather, drawDynamicLighting,
 } from './art.js';
 
 export class Game {
@@ -67,6 +72,69 @@ export class Game {
     this.bgFade = 0;
     this.visited = new Set();
     this.roomNames = ROOM_NAMES;
+    // Study archive, story beats already shown, and the living world.
+    this.study = createStudyState();
+    this.studyBonuses = { heal: 2, dashCdMul: 1, axeRechargeMul: 1 };
+    this.storySeen = new Set();
+    this.pendingCinematic = null;
+    this.npcs = [];
+    this.wildlife = null;
+    this.dialogueOpen = null;
+    this.worldTime = 0.38;
+    this.dayLength = 480;
+  }
+
+  dayPhase() {
+    return this.worldTime % 1;
+  }
+
+  isNight() {
+    const p = this.dayPhase();
+    return p < 0.24 || p > 0.76;
+  }
+
+  refreshStudyBonuses(announce = false) {
+    if (!this.study) this.study = createStudyState();
+    const b = getStudyBonuses(this.study);
+    const newly = [];
+    for (const id of b.boons) {
+      if (!this.study.boons.includes(id)) {
+        this.study.boons.push(id);
+        newly.push(id);
+        if (id === 'oath' && announce) {
+          this.player.hpMax += 1;
+          this.player.hp = Math.min(this.player.hpMax, this.player.hp + 1);
+        }
+      }
+    }
+    this.studyBonuses = {
+      heal: b.heal,
+      dashCdMul: b.dashCdMul,
+      axeRechargeMul: b.axeRechargeMul,
+      keenEdge: b.keenEdge,
+      insight: b.insight,
+    };
+    const base = Math.min(12, Math.floor(this.shards / 2) * 2);
+    this.bonusDamage = base + (b.keenEdge ? 2 : 0);
+    if (announce) {
+      const names = newly.map((id) => ({ keen: 'Keen Edge', mead: 'Mead Mastery', swift: 'Swift Runes', oath: 'Oathbound' }[id])).filter(Boolean);
+      if (names.length) {
+        this.hint(`STUDY BOON — ${names.join(' · ')}`, 4.5);
+        this.flashScreen(0.45, '#ffe3a8');
+        this.shake(4);
+        this.particles.burst(this.player.x, this.player.y - 34, 24, {
+          color: '#ffe3a8', speed: 130, life: 1.1, gravity: -70, glow: true, size: 2.6,
+        });
+      } else {
+        this.hint('Insight deepens. Your oath is steadier.', 2.6);
+      }
+    }
+    return newly;
+  }
+
+  refreshBonusDamage() {
+    const base = Math.min(12, Math.floor(this.shards / 2) * 2);
+    this.bonusDamage = base + (this.studyBonuses?.keenEdge ? 2 : 0);
   }
 
   serialize() {
@@ -85,6 +153,9 @@ export class Game {
       deaths: this.deaths,
       playTime: this.playTime,
       visited: [...this.visited],
+      study: JSON.parse(JSON.stringify(this.study)),
+      storySeen: [...this.storySeen],
+      worldTime: this.worldTime,
     };
   }
 
@@ -93,7 +164,9 @@ export class Game {
     this.hasDash = !!d.hasDash;
     this.hasDoubleJump = !!d.hasDoubleJump;
     this.shards = d.shards || 0;
-    this.bonusDamage = Math.min(12, Math.floor(this.shards / 2) * 2);
+    this.study = normalizeStudy(d.study);
+    this.storySeen = new Set(Array.isArray(d.storySeen) ? d.storySeen : []);
+    if (typeof d.worldTime === 'number' && Number.isFinite(d.worldTime)) this.worldTime = d.worldTime;
     this.flags = { cairn: false, hrimnir: false, ...(d.flags || {}) };
     this.collected = new Set(d.collected || []);
     this.deaths = d.deaths || 0;
@@ -101,6 +174,7 @@ export class Game {
     this.visited = new Set(d.visited || ['strand']);
     this.player.hpMax = Math.max(6, d.hpMax || 6);
     this.player.meadMax = Math.max(2, d.meadMax || 3);
+    this.refreshStudyBonuses(false);
     this.player.hp = this.player.hpMax;
     this.player.mead = this.player.meadMax;
     const room = ROOMS[d.room] ? d.room : 'strand';
@@ -121,7 +195,7 @@ export class Game {
       solids: data.solids.map((r) => ({ ...r })),
       hazards: (data.hazards || []).map((r) => ({ ...r })),
       doors: (data.doors || []).map((d) => ({ ...d })),
-      lore: (data.lore || []).map((l) => ({ ...l })),
+      lore: (data.lore || []).map((l, i) => ({ ...l, id: `${id}:lore:${i}` })),
       decor: (data.decor || []).map((d) => ({ ...d })),
     };
     this.player.x = x;
@@ -132,9 +206,14 @@ export class Game {
     this.player.dashT = 0;
     this.player.healT = 0;
     this.player.iframes = Math.max(this.player.iframes, 0.35);
+    this.player.safeX = x;
+    this.player.safeY = y;
     this.safePoint = { x, y, room: id };
+    this.dialogueOpen = null;
+    this.loreOpen = null;
 
     this.enemies = (data.enemies || []).map((e) => new Enemy(e.t, e.x, e.y));
+    for (const e of this.enemies) recordBeastSeen(this.study, e.type);
     this.projectiles = [];
     this.bosses = [];
     this.gates = [];
@@ -146,13 +225,19 @@ export class Game {
       if (!defeated) {
         this.bosses.push(new Boss(data.boss.t, data.boss.x, data.boss.y, data.boss.arena));
       }
+      recordBeastSeen(this.study, data.boss.t);
     }
     this.pickups = (data.pickups || [])
       .map((p, i) => ({ ...p, key: `${id}:${i}` }))
       .filter((p) => !this.collected.has(p.key));
 
+    // Travellers and wildlife are rebuilt for each room.
+    this.npcs = (ROOM_NPCS[id] || []).map((def) => new Traveller(def));
+    this.wildlife = new AmbientLife(id, data);
+
     this.weather.setMode(data.ambient || 'snow');
     Audio.setRegion(id);
+    Audio.setAmbience(id);
     Audio.setMood(data.music || 'explore');
     this.visited.add(id);
     this.cam.x = clamp(x - W / 2, 0, Math.max(0, data.w - W));
@@ -181,6 +266,7 @@ export class Game {
     }
     this.time += dt;
     this.playTime += dt;
+    this.worldTime = (this.worldTime + dt / this.dayLength) % 1;
     this.roomBanner = Math.max(0, this.roomBanner - dt);
     if (this.message) {
       this.message.t -= dt;
@@ -210,6 +296,8 @@ export class Game {
       }
     }
 
+    for (const n of this.npcs) n.update(dt, this);
+    if (this.wildlife) this.wildlife.update(dt, this);
     for (const e of this.enemies) e.update(dt, this);
     for (const b of this.bosses) b.update(dt, this);
     for (const pr of this.projectiles) pr.update(dt, this);
@@ -234,6 +322,19 @@ export class Game {
         if (this.player.x > b - 30) this.player.x = b - 30;
       }
     }
+  }
+
+  // Keep weather, cloth, dust and idle poses alive while a cutscene holds gameplay still.
+  updateAmbient(dt) {
+    this.time += dt;
+    this.shakeT = Math.max(0, this.shakeT - dt);
+    this.flashT = Math.max(0, this.flashT - dt * 2.2);
+    this.player.animT += dt;
+    for (const b of this.bosses) b.t += dt;
+    for (const n of this.npcs) n.t += dt;
+    if (this.wildlife) this.wildlife.t += dt;
+    this.particles.update(dt * 0.7);
+    this.weather.update(dt, this.cam);
   }
 
   updateTransition(dt) {
@@ -292,7 +393,7 @@ export class Game {
       this.flashScreen(0.4, '#ff9ab0');
     } else if (pk.t === 'shard') {
       this.shards++;
-      this.bonusDamage = Math.min(12, Math.floor(this.shards / 2) * 2);
+      this.refreshBonusDamage();
       this.hint('Rune shard. Your blade remembers more.', 2.6);
     } else if (pk.t === 'mead') {
       this.player.meadMax += 1;
@@ -304,7 +405,19 @@ export class Game {
       this.flashScreen(0.6, '#9ff0ff');
       Audio.play('rune');
       this.shake(7);
+      if (!this.storySeen.has('rune')) {
+        this.storySeen.add('rune');
+        this.pendingCinematic = { kind: 'rune' };
+      }
     }
+    if (this.onProgress) this.onProgress();
+  }
+
+  openDialogue(npc) {
+    if (this.dialogueOpen) return;
+    this.dialogueOpen = { npc, lines: npc.dialogue(this), line: 0, t: 0 };
+    recordTalked(this.study, npc.id);
+    Audio.play('talk');
     if (this.onProgress) this.onProgress();
   }
 
@@ -312,14 +425,16 @@ export class Game {
     const p = this.player;
     this.nearInteract = null;
     const room = this.room;
+    const candidates = [];
     if (room.shrine) {
       const s = room.shrine;
       if (Math.abs(p.x - s.x) < 64 && Math.abs(p.y - s.y) < 70) {
-        this.nearInteract = {
+        candidates.push({
+          dist: Math.abs(p.x - s.x) + 12,
           kind: 'shrine',
           text: 'Rest at the shrine',
           act: () => this.restAtShrine(),
-        };
+        });
         if (!this.tutorial.shrine) {
           this.tutorial.shrine = true;
           this.hint('Shrines restore you and remember your oath. Press E.', 4);
@@ -328,15 +443,33 @@ export class Game {
     }
     for (const l of room.lore) {
       if (Math.abs(p.x - l.x) < 56 && Math.abs(p.y - l.y) < 70) {
-        this.nearInteract = {
+        candidates.push({
+          dist: Math.abs(p.x - l.x) + 14,
           kind: 'lore',
           text: 'Read the rune stone',
           act: () => {
-            this.loreOpen = { ...l, t: 0 };
+            const isNew = recordLoreFound(this.study, l.id);
+            this.loreOpen = { ...l, t: 0, isNew };
             Audio.play('uiSelect');
+            if (isNew && this.onProgress) this.onProgress();
           },
-        };
+        });
       }
+    }
+    for (const npc of this.npcs) {
+      if (p.dead) break;
+      if (Math.abs(p.x - npc.x) < 62 && Math.abs(p.y - npc.y) < 68) {
+        candidates.push({
+          dist: Math.abs(p.x - npc.x) + 2,
+          kind: 'npc',
+          text: `Speak with ${npc.name}`,
+          act: () => this.openDialogue(npc),
+        });
+      }
+    }
+    if (candidates.length) {
+      candidates.sort((a, b) => a.dist - b.dist);
+      this.nearInteract = candidates[0];
     }
     if (this.nearInteract && Input.justPressed('interact')) this.nearInteract.act();
 
@@ -427,7 +560,7 @@ export class Game {
   objective() {
     if (!this.hasDash) return 'Find the rune in the Hollow Barrow';
     if (!this.flags.cairn) return 'Face the Cairn Warden in the Fallen Hall';
-    if (!this.flags.hrimnir) return 'Climb the Long Stair to Hrímnir';
+    if (!this.flags.hrimnir) return this.roomId === 'root' ? 'Defeat Hrímnir, the Winter That Wakes' : 'Climb the Long Stair to Hrímnir';
     return 'Choose what the World Tree becomes';
   }
 
@@ -445,6 +578,8 @@ export class Game {
       color: '#9fd8e8', speed: 160, life: 0.9, gravity: 40, size: 2.6, glow: true,
     });
     this.shake(2.5);
+    recordBeastKill(this.study, enemy.type);
+    if (this.onProgress) this.onProgress();
   }
 
   onPlayerHurt(amount) {
@@ -482,9 +617,17 @@ export class Game {
       { x: a - 26, y: 0, w: 26, h: this.room.h, kind: 'gate' },
       { x: b + 26, y: 0, w: 26, h: this.room.h, kind: 'gate' },
     ];
-    this.roomBanner = 3.5;
+    this.roomBanner = 0;
+    this.message = null;
     this.flashScreen(0.35, '#ff9a7a');
     this.shake(10);
+    Audio.setMood('boss');
+    Audio.play('gate');
+    const sceneKey = 'boss:' + boss.type;
+    if (!this.storySeen.has(sceneKey)) {
+      this.storySeen.add(sceneKey);
+      this.pendingCinematic = { kind: boss.type === 'cairn' ? 'bossCairn' : 'bossHrimnir', boss };
+    }
     if (this.onProgress) this.onProgress();
   }
 
@@ -496,6 +639,7 @@ export class Game {
     this.projectiles = this.projectiles.filter((pr) => !pr.hostile);
     this.bossFight = null;
     this.hitstop = 0.2;
+    recordBeastKill(this.study, boss.type);
     Audio.setMood('explore');
     if (boss.type === 'cairn') {
       this.flags.cairn = true;
@@ -532,9 +676,17 @@ export class Game {
     });
   }
 
-  debris(x, y, delay) {
+  debris(x, y, delay, groundY = null) {
+    let floor = groundY;
+    if (floor == null) {
+      floor = this.room.h;
+      for (const r of this.room.solids) {
+        if (r.kind !== 'ledge' && x > r.x && x < r.x + r.w && r.y >= y && r.y < floor) floor = r.y;
+      }
+    }
     this.hazardFx.push({
-      kind: 'debris', x, y, w: 22, h: 22, life: 2.4, max: 2.4, delay, dmg: 1, vy: 0, hitOnce: false, startY: y,
+      kind: 'debris', x, y, w: 22, h: 22, life: 2.4, max: 2.4, delay, dmg: 1, vy: 0,
+      hitOnce: false, startY: y, groundY: floor,
     });
   }
 
@@ -573,19 +725,22 @@ export class Game {
         }
       }
     } else if (h.kind === 'debris') {
+      const floor = h.groundY ?? (h.startY + 200);
       const prog = clamp((h.max - h.life) / 0.9, 0, 1);
       h.vy += 1500 * dt;
-      h.y = Math.min(h.y + h.vy * dt, h.startY + 200);
-      if (h.y >= h.startY + 190 || prog > 0.9) {
-        const box = { x: h.x - 20, y: h.y - 20, w: 40, h: 40 };
+      h.y = Math.min(h.y + h.vy * dt, floor - 14);
+      if (h.y >= floor - 15 || prog > 0.9) {
+        const box = { x: h.x - 20, y: floor - 46, w: 40, h: 46 };
         if (!h.hitOnce && aabb(pb, box)) {
           p.hurt(h.dmg, h.x, this);
           h.hitOnce = true;
         }
         if (h.life > 0.15) {
           h.life = 0.15;
+          h.y = floor - 10;
           this.particles.burst(h.x, h.y, 12, { color: '#c8b8a8', speed: 180, life: 0.5, gravity: 500, size: 3 });
-          this.shake(2);
+          this.slamFx(h.x, floor);
+          this.shake(2.5);
         }
       }
     }
@@ -597,7 +752,8 @@ export class Game {
     if (!hz) return false;
     if (hz.kind === 'water') {
       p.hurt(1, p.x, this);
-      this.particles.burst(p.x, p.y, 22, { color: '#7fd8e8', speed: 180, life: 0.8, gravity: 500 });
+      Audio.play('splash');
+      this.particles.burst(p.x, p.y - 6, 26, { color: '#8fe6f2', speed: 190, life: 0.85, gravity: 520, size: 2.8, glow: true });
       this.teleportSafe();
       return true;
     }
@@ -607,9 +763,12 @@ export class Game {
   }
 
   teleportSafe() {
+    // The last safe footing in THIS room. A shrine in another room must never
+    // pull the player across the map while they are standing in water.
     const p = this.player;
-    p.x = this.safePoint.x;
-    p.y = this.safePoint.y - 2;
+    const room = this.room;
+    p.x = clamp(p.safeX || this.safePoint.x, 40, room.w - 40);
+    p.y = clamp(p.safeY || this.safePoint.y, 40, room.h - 10);
     p.vx = 0;
     p.vy = 0;
   }
@@ -619,6 +778,7 @@ export class Game {
       x: player.x - player.facing * 6, y: player.y - 1, vx: -player.facing * 30, vy: -20,
       life: 0.4, max: 0.4, size: 2.6, color: 'rgba(200,220,230,0.25)', gravity: 30,
     });
+    Audio.play('step');
   }
 
   puff(x, y, count, scale = 1) {
@@ -720,20 +880,81 @@ export class Game {
 
   // ---------------------------------------------------------------- draw
 
-  draw(ctx) {
+  groundBelow(x, y) {
+    let ground = this.room.h + 40;
+    for (const r of this.room.solids) {
+      if (x > r.x - 6 && x < r.x + r.w + 6 && r.y >= y - 2 && r.y < ground) ground = r.y;
+    }
+    return ground;
+  }
+
+  drawShadows(ctx) {
+    ctx.save();
+    ctx.fillStyle = '#030609';
+    const blob = (x, y, w) => {
+      const g = this.groundBelow(x, y - 2);
+      const drop = Math.max(0, g - y);
+      const a = Math.max(0, 0.34 - drop * 0.002) * 1;
+      if (a <= 0.02) return;
+      ctx.globalAlpha = a;
+      ctx.beginPath();
+      ctx.ellipse(x, g - 2, Math.max(6, w - drop * 0.025), Math.max(2, w * 0.24 - drop * 0.01), 0, 0, TAU);
+      ctx.fill();
+    };
+    for (const e of this.enemies) if (!(e.dead && e.deathT > 0.5)) blob(e.x, e.y, e.w * 0.62);
+    for (const b of this.bosses) if (!b.dead) blob(b.x, b.y, b.w * 0.46);
+    ctx.restore();
+  }
+
+  collectLights() {
+    const pal = this.room.palette;
+    const lights = [];
+    for (const d of this.room.decor || []) {
+      if (d.t === 'torch') lights.push({ x: d.x, y: d.y - 44, r: 138, color: pal.glow || '#ffcf8a', strength: 0.82, flicker: true, bloom: 0.16 });
+      else if (d.t === 'hearth') lights.push({ x: d.x, y: d.y - 14, r: 205, color: '#ff9a52', strength: 0.95, flicker: true, bloom: 0.2 });
+      else if (d.t === 'lantern') lights.push({ x: d.x, y: d.y - 40, r: 112, color: '#ffe4a8', strength: 0.7, flicker: true, bloom: 0.16 });
+      else if (d.t === 'ashpile') lights.push({ x: d.x, y: d.y - 10, r: 84, color: '#ff9c5a', strength: 0.5, flicker: true, bloom: 0.1 });
+    }
+    if (this.room.shrine && !this.bossFight) {
+      lights.push({ x: this.room.shrine.x, y: this.room.shrine.y - 44, r: 150, color: '#8fe6ff', strength: 0.8, flicker: false, bloom: 0.15 });
+    }
+    for (const pk of this.pickups) {
+      if (pk.taken) continue;
+      const color = pk.t === 'heart' ? '#ff8aa0' : pk.t === 'mead' ? '#ffc96b' : pk.t === 'rune_dash' ? '#9ff0ff' : '#c9b6ff';
+      lights.push({ x: pk.x, y: pk.y, r: 76, color, strength: 0.55, flicker: false, bloom: 0.13 });
+    }
+    const p = this.player;
+    if (p) {
+      const low = p.hp / Math.max(1, p.hpMax) < 0.4;
+      lights.push({ x: p.x, y: p.y - 26, r: 145, color: low ? '#9fc8d8' : '#bfe4f2', strength: 0.58, flicker: false, bloom: 0.055 });
+      if (p.axe) lights.push({ x: p.axe.x, y: p.axe.y, r: 68, color: '#cfe8f8', strength: 0.55, flicker: false, bloom: 0.12 });
+    }
+    for (const pr of this.projectiles) lights.push({ x: pr.x, y: pr.y, r: 64, color: pr.color, strength: 0.7, flicker: false, bloom: 0.14 });
+    for (const b of this.bosses) {
+      if (b.dead) continue;
+      lights.push({ x: b.x, y: b.y - (b.type === 'cairn' ? 124 : 150), r: 150, color: b.type === 'cairn' ? '#6fe4ff' : '#ff9ab8', strength: 0.62, flicker: false, bloom: 0.12 });
+    }
+    return lights;
+  }
+
+  draw(ctx, opts = {}) {
     if (!this.room) return;
-    const cam = this.cam;
+    const cinematic = !!opts.cinematic;
+    const cam = opts.cam || this.cam;
+    const indoor = INDOOR_ROOMS.has(this.room.id);
     let sx = 0;
     let sy = 0;
-    if (this.shakeT > 0) {
+    if (!cinematic && this.shakeT > 0) {
       const k = this.shakeT / 0.26;
-      sx = (Math.random() - 0.5) * this.shakeMag * k * 1.6;
-      sy = (Math.random() - 0.5) * this.shakeMag * k * 1.2;
+      const sm = this.shakeScale ?? 1;
+      sx = (Math.random() - 0.5) * this.shakeMag * k * 1.6 * sm;
+      sy = (Math.random() - 0.5) * this.shakeMag * k * 1.2 * sm;
     }
-    const camShake = { x: cam.x + sx, y: cam.y + sy, dx: cam.dx, dy: cam.dy };
+    const camShake = { x: cam.x + sx, y: cam.y + sy, dx: cam.dx || 0, dy: cam.dy || 0 };
 
     drawBackdrop(ctx, this.room, camShake, this.time);
     drawFogBanks(ctx, this.room, camShake, this.time, this.room.id === 'fen' ? 1.4 : 1);
+    if (this.wildlife) this.wildlife.drawBack(ctx, camShake, this.time);
 
     ctx.save();
     ctx.translate(-camShake.x, -camShake.y);
@@ -751,9 +972,10 @@ export class Game {
     for (const l of this.room.lore) drawLoreStele(ctx, l, this.time, this.room.palette);
     if (this.room.shrine) drawShrine(ctx, this.room.shrine, this.time, this.bossFight ? false : true);
 
-    // draw sorts actors by depth
+    // actors, pickups, hazards
     for (const pk of this.pickups) if (!pk.taken) drawPickup(ctx, pk, this.time);
-
+    this.drawShadows(ctx);
+    for (const n of this.npcs) n.draw(ctx, this);
     for (const e of this.enemies) e.draw(ctx);
     for (const b of this.bosses) b.draw(ctx);
     this.drawHazardFx(ctx);
@@ -763,10 +985,12 @@ export class Game {
     this.particles.draw(ctx, camShake);
     ctx.restore();
 
+    if (this.wildlife) this.wildlife.drawFront(ctx, camShake, this.time);
     drawForeground(ctx, this.room, camShake, this.time);
     this.drawAxe(ctx);
+    drawDynamicLighting(ctx, this.room, camShake, this.time, this.collectLights(), this.dayPhase(), indoor);
     this.weather.draw(ctx);
-    drawGrade(ctx, this.room);
+    drawGrade(ctx, this.room, this.dayPhase(), indoor);
     drawVignette(ctx, 1);
     if (this.bossFight && !this.bossFight.dead) {
       // boss arena darkens at the edges
@@ -774,6 +998,15 @@ export class Game {
       g.addColorStop(0, 'rgba(0,0,0,0)');
       g.addColorStop(1, 'rgba(40,0,10,0.35)');
       ctx.fillStyle = g;
+      ctx.fillRect(0, 0, W, H);
+    }
+    if (cinematic) return;
+    if (!this.player.dead && this.player.hp / Math.max(1, this.player.hpMax) < 0.34) {
+      const pulse = 0.14 + Math.sin(this.time * 5) * 0.06;
+      const lg = ctx.createRadialGradient(W / 2, H / 2, H * 0.32, W / 2, H / 2, H * 0.92);
+      lg.addColorStop(0, 'rgba(120,10,20,0)');
+      lg.addColorStop(1, `rgba(150,16,28,${pulse})`);
+      ctx.fillStyle = lg;
       ctx.fillRect(0, 0, W, H);
     }
     drawGrain(ctx, this.time);
@@ -795,10 +1028,10 @@ export class Game {
       if (label && this.fadeAlpha > 0.6) {
         ctx.save();
         ctx.globalAlpha = clamp((this.fadeAlpha - 0.6) / 0.4, 0, 1);
-        ctx.fillStyle = '#d9e6ee';
-        ctx.font = "300 20px 'Iowan Old Style', Palatino, Georgia, serif";
+        ctx.fillStyle = '#e6dcc6';
+        ctx.font = "400 22px 'Cinzel', Palatino, Georgia, serif";
         ctx.textAlign = 'center';
-        ctx.fillText(label, W / 2, H / 2);
+        ctx.fillText(label.toUpperCase(), W / 2, H / 2);
         ctx.restore();
       }
     }

@@ -1,34 +1,54 @@
-// Interface painting: title, HUD, menus, map, lore, endings.
+// Interface painting: title, HUD, dialogue, menus, settings, map, endings.
 
 import {
-  W, H, TAU, clamp, lerp, rgba, text, wrapText, makeCanvas, easeOutCubic, hash,
+  W, H, TAU, clamp, lerp, rgba, text, wrapText, easeOutCubic, hash, rrect,
+  DISPLAY_FONT, BODY_FONT,
 } from './core.js';
 import { IMAGES, drawVignette } from './art.js';
-import { Audio } from './audio.js';
+import { insightOf, totalStudyEntries } from './study.js';
 
 const GOLD = '#d8bd86';
 const BONE = '#e9e2d2';
-const DIM = '#9aa3a8';
-const INK = '#0a0c10';
+const DIM = '#98a3aa';
+const CYAN = '#9fe8ff';
 
-function panel(ctx, x, y, w, h, alpha = 0.86) {
+function panel(ctx, x, y, w, h, alpha = 0.9) {
   ctx.save();
-  ctx.fillStyle = rgba('#0a0e13', alpha);
+  rrect(ctx, x, y, w, h, 4);
+  ctx.clip();
+  const base = ctx.createLinearGradient(x, y, x + w * 0.35, y + h);
+  base.addColorStop(0, rgba('#111a25', alpha));
+  base.addColorStop(0.45, rgba('#0a1018', Math.min(1, alpha + 0.03)));
+  base.addColorStop(1, rgba('#05080d', Math.min(1, alpha + 0.05)));
+  ctx.fillStyle = base;
   ctx.fillRect(x, y, w, h);
-  const g = ctx.createLinearGradient(x, y, x, y + h);
-  g.addColorStop(0, 'rgba(210,190,150,0.12)');
-  g.addColorStop(0.5, 'rgba(210,190,150,0.02)');
-  g.addColorStop(1, 'rgba(0,0,0,0.2)');
-  ctx.fillStyle = g;
+  const sheen = ctx.createLinearGradient(x, y, x, y + 62);
+  sheen.addColorStop(0, 'rgba(216,189,134,0.11)');
+  sheen.addColorStop(1, 'rgba(216,189,134,0)');
+  ctx.fillStyle = sheen;
+  ctx.fillRect(x, y, w, 62);
+  const side = ctx.createLinearGradient(x, y, x + w, y);
+  side.addColorStop(0, 'rgba(0,0,0,0.18)');
+  side.addColorStop(0.2, 'rgba(0,0,0,0)');
+  side.addColorStop(0.8, 'rgba(0,0,0,0)');
+  side.addColorStop(1, 'rgba(0,0,0,0.25)');
+  ctx.fillStyle = side;
   ctx.fillRect(x, y, w, h);
-  ctx.strokeStyle = 'rgba(216,189,134,0.45)';
+  ctx.restore();
+  ctx.save();
+  rrect(ctx, x + 0.5, y + 0.5, w - 1, h - 1, 4);
+  ctx.strokeStyle = 'rgba(216,189,134,0.32)';
   ctx.lineWidth = 1;
-  ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
-  ctx.strokeStyle = 'rgba(216,189,134,0.8)';
-  ctx.lineWidth = 2;
-  const c = 12;
+  ctx.stroke();
+  rrect(ctx, x + 5.5, y + 5.5, w - 11, h - 11, 2);
+  ctx.strokeStyle = 'rgba(216,189,134,0.1)';
+  ctx.stroke();
+  // corner brackets
+  ctx.strokeStyle = 'rgba(232,207,154,0.8)';
+  ctx.lineWidth = 1.6;
+  const c = 13;
   for (const [cx, cy, dx, dy] of [
-    [x, y, 1, 1], [x + w, y, -1, 1], [x, y + h, 1, -1], [x + w, y + h, -1, -1],
+    [x + 2, y + 2, 1, 1], [x + w - 2, y + 2, -1, 1], [x + 2, y + h - 2, 1, -1], [x + w - 2, y + h - 2, -1, -1],
   ]) {
     ctx.beginPath();
     ctx.moveTo(cx + dx * c, cy);
@@ -44,113 +64,212 @@ function ornament(ctx, x, y, w, color = GOLD, alpha = 0.7) {
   ctx.globalAlpha = alpha;
   ctx.strokeStyle = color;
   ctx.lineWidth = 1;
+  const g = ctx.createLinearGradient(x - w / 2, y, x + w / 2, y);
+  g.addColorStop(0, rgba(color, 0));
+  g.addColorStop(0.5, rgba(color, 0.9));
+  g.addColorStop(1, rgba(color, 0));
+  ctx.fillStyle = g;
+  ctx.fillRect(x - w / 2, y - 0.5, w, 1);
+  ctx.fillStyle = rgba('#0a1018', 0.95);
   ctx.beginPath();
-  ctx.moveTo(x - w / 2, y);
-  ctx.lineTo(x - 12, y);
-  ctx.moveTo(x + 12, y);
-  ctx.lineTo(x + w / 2, y);
-  ctx.stroke();
+  ctx.arc(x, y, 8, 0, TAU);
+  ctx.fill();
   ctx.beginPath();
-  ctx.moveTo(x, y - 6);
-  ctx.lineTo(x + 5, y);
-  ctx.lineTo(x, y + 6);
-  ctx.lineTo(x - 5, y);
+  ctx.moveTo(x, y - 5.5);
+  ctx.lineTo(x + 5.5, y);
+  ctx.lineTo(x, y + 5.5);
+  ctx.lineTo(x - 5.5, y);
   ctx.closePath();
   ctx.stroke();
+  ctx.fillStyle = rgba(color, 0.8);
+  ctx.fillRect(x - 1, y - 1, 2, 2);
   ctx.restore();
 }
 
-function drawButton(ctx, label, x, y, selected, t, small = false) {
-  const size = small ? 16 : 22;
+function drawButton(ctx, label, x, y, selected, t, small = false, width = 320) {
+  const size = small ? 15 : 20;
   ctx.save();
   if (selected) {
-    const pulse = 0.55 + Math.sin(t * 3) * 0.2;
-    ctx.globalAlpha = 1;
-    ctx.fillStyle = rgba('#d8bd86', 0.07);
-    ctx.fillRect(x - 160, y - size, 320, size + 12);
-    ctx.strokeStyle = rgba('#d8bd86', pulse * 0.5);
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(x - 150, y - size - 4);
-    ctx.lineTo(x + 150, y - size - 4);
-    ctx.moveTo(x - 150, y + 8);
-    ctx.lineTo(x + 150, y + 8);
-    ctx.stroke();
+    const pulse = 0.6 + Math.sin(t * 3.2) * 0.22;
+    rrect(ctx, x - width / 2, y - size - 8, width, size + 18, 2);
+    const bg = ctx.createLinearGradient(x - width / 2, 0, x + width / 2, 0);
+    bg.addColorStop(0, 'rgba(216,189,134,0.02)');
+    bg.addColorStop(0.5, `rgba(216,189,134,${0.08 + pulse * 0.05})`);
+    bg.addColorStop(1, 'rgba(216,189,134,0.02)');
+    ctx.fillStyle = bg;
+    ctx.fill();
+    const edge = ctx.createLinearGradient(x - width / 2, 0, x + width / 2, 0);
+    edge.addColorStop(0, rgba(GOLD, 0));
+    edge.addColorStop(0.5, rgba(GOLD, 0.4 + pulse * 0.3));
+    edge.addColorStop(1, rgba(GOLD, 0));
+    ctx.fillStyle = edge;
+    ctx.fillRect(x - width / 2 + 10, y - size - 9, width - 20, 1);
+    ctx.fillRect(x - width / 2 + 10, y + 9, width - 20, 1);
   }
   text(ctx, label, x, y, {
-    size,
-    align: 'center',
-    color: selected ? BONE : DIM,
-    spacing: small ? 2 : 4,
-    shadow: selected ? 'rgba(0,0,0,0.8)' : null,
+    size, align: 'center', color: selected ? BONE : 'rgba(178,188,194,0.78)',
+    spacing: small ? 2.4 : 3.8, display: true, weight: selected ? '600' : '500',
+    shadow: selected ? 'rgba(0,0,0,0.85)' : null,
   });
   if (selected) {
-    const bx = x - ctx.measureText(label).width / 2 - 34;
-    ctx.fillStyle = rgba('#d8bd86', 0.8);
-    const d = 4 + Math.sin(t * 4) * 1.4;
+    ctx.font = `600 ${size}px ${DISPLAY_FONT}`;
+    const tw = ctx.measureText(label).width + Math.max(0, label.length - 1) * (small ? 2.4 : 3.8);
+    const bx = x - tw / 2 - 26;
+    ctx.fillStyle = rgba(GOLD, 0.9);
+    const d = 4 + Math.sin(t * 4) * 1.2;
     ctx.beginPath();
-    ctx.moveTo(bx - d, y - size * 0.35);
-    ctx.lineTo(bx + d, y - size * 0.35);
-    ctx.lineTo(bx, y + 2);
+    ctx.moveTo(bx - d, y - size * 0.42);
+    ctx.lineTo(bx + d * 0.6, y - size * 0.42);
+    ctx.lineTo(bx - d * 0.2, y + 1.5);
     ctx.closePath();
     ctx.fill();
   }
   ctx.restore();
 }
 
-export function drawTitle(ctx, t, sel, hasSave, saveInfo) {
+export function drawTitle(ctx, t, sel, items, saveInfo = '', stats = null) {
   const img = IMAGES['bg/strand'];
   ctx.save();
-  ctx.fillStyle = '#06090e';
+  ctx.fillStyle = '#05080d';
   ctx.fillRect(0, 0, W, H);
+
   if (img && img.complete) {
-    const scale = Math.max((W * 1.16) / img.width, (H * 1.2) / img.height);
+    const scale = Math.max((W * 1.16) / img.width, (H * 1.18) / img.height);
     const iw = img.width * scale;
     const ih = img.height * scale;
-    const ox = (W - iw) / 2 + Math.sin(t * 0.05) * 40;
-    const oy = (H - ih) / 2 + Math.cos(t * 0.04) * 18;
+    const ox = (W - iw) / 2 + Math.sin(t * 0.045) * 26 - 10;
+    const oy = (H - ih) / 2 + Math.cos(t * 0.035) * 10 - 8;
     ctx.drawImage(img, ox, oy, iw, ih);
-    const wash = ctx.createLinearGradient(0, 0, 0, H);
-    wash.addColorStop(0, 'rgba(10,16,26,0.55)');
-    wash.addColorStop(0.55, 'rgba(8,12,18,0.45)');
-    wash.addColorStop(1, 'rgba(4,6,9,0.92)');
-    ctx.fillStyle = wash;
+  } else {
+    const g = ctx.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, '#0b1b2c');
+    g.addColorStop(0.6, '#132a3d');
+    g.addColorStop(1, '#05080d');
+    ctx.fillStyle = g;
     ctx.fillRect(0, 0, W, H);
   }
-  for (let i = 0; i < 44; i++) {
-    const seed = i * 7.13;
-    const x = (hash(seed) * W + t * (6 + hash(seed + 2) * 12)) % W;
-    const y = H - ((t * (10 + hash(seed + 3) * 22) + hash(seed + 4) * H) % H);
-    const a = 0.15 + Math.sin(t * 2 + seed) * 0.1;
-    ctx.fillStyle = rgba('#ffd9a0', Math.max(0, a));
-    ctx.fillRect(x, y, 1.6, 1.6);
-  }
-  const titleY = 168;
+
+  // atmospheric wash and readable lower field
+  const wash = ctx.createLinearGradient(0, 0, 0, H);
+  wash.addColorStop(0, 'rgba(6,12,22,0.58)');
+  wash.addColorStop(0.42, 'rgba(5,10,18,0.18)');
+  wash.addColorStop(0.72, 'rgba(4,7,12,0.66)');
+  wash.addColorStop(1, 'rgba(3,5,9,0.96)');
+  ctx.fillStyle = wash;
+  ctx.fillRect(0, 0, W, H);
+  const side = ctx.createLinearGradient(0, 0, W, 0);
+  side.addColorStop(0, 'rgba(3,6,10,0.55)');
+  side.addColorStop(0.35, 'rgba(3,6,10,0)');
+  side.addColorStop(0.75, 'rgba(3,6,10,0.05)');
+  side.addColorStop(1, 'rgba(3,6,10,0.58)');
+  ctx.fillStyle = side;
+  ctx.fillRect(0, 0, W, H);
+
+  // aurora ribbons drifting above the horizon
   ctx.save();
-  ctx.globalAlpha = 1;
-  text(ctx, 'RAGNARÖK', W / 2, titleY, {
-    size: 76, align: 'center', color: '#f0e7d6', spacing: 14, weight: '300',
-    shadow: 'rgba(0,0,0,0.85)',
-  });
-  text(ctx, 'THE LAST OATH', W / 2, titleY + 42, {
-    size: 20, align: 'center', color: GOLD, spacing: 12, weight: '400',
-  });
-  ornament(ctx, W / 2, titleY + 66, 260);
-  ctx.restore();
-  const items = ['NEW OATH', ...(hasSave ? ['CONTINUE'] : []), 'CONTROLS'];
-  const baseY = 330;
-  items.forEach((label, i) => {
-    drawButton(ctx, label, W / 2, baseY + i * 46, sel === i, t);
-  });
-  text(ctx, 'Walk the broken realms. Keep the oath. Choose what the tree becomes.', W / 2, H - 74, {
-    size: 14, align: 'center', color: 'rgba(220,226,232,0.6)', spacing: 0.6, italic: true,
-  });
-  text(ctx, '↑ ↓  choose     ENTER  begin', W / 2, H - 44, {
-    size: 12, align: 'center', color: 'rgba(200,208,216,0.45)', spacing: 2,
-  });
-  if (saveInfo) {
-    text(ctx, saveInfo, W - 26, H - 22, { size: 11, align: 'right', color: 'rgba(200,208,216,0.4)' });
+  ctx.globalCompositeOperation = 'lighter';
+  for (let b = 0; b < 3; b++) {
+    const yb = 58 + b * 27;
+    ctx.beginPath();
+    ctx.moveTo(-30, yb + 40);
+    for (let x = -30; x <= W + 30; x += 24) {
+      ctx.lineTo(x, yb + Math.sin(x * 0.006 + t * 0.24 + b * 1.7) * 20 + Math.sin(x * 0.013 - t * 0.17) * 8);
+    }
+    ctx.lineTo(W + 30, yb + 96);
+    ctx.lineTo(-30, yb + 96);
+    ctx.closePath();
+    const g = ctx.createLinearGradient(0, yb - 20, 0, yb + 96);
+    g.addColorStop(0, rgba(b === 1 ? '#70e0c8' : '#66b8f0', 0.11 - b * 0.02));
+    g.addColorStop(1, 'rgba(80,180,230,0)');
+    ctx.fillStyle = g;
+    ctx.fill();
   }
+  ctx.restore();
+
+  // snow drifting through the foreground
+  for (let i = 0; i < 54; i++) {
+    const seed = i * 7.13;
+    const x = (hash(seed) * (W + 60) + t * (8 + hash(seed + 2) * 18)) % (W + 60) - 30;
+    const y = H - ((t * (14 + hash(seed + 3) * 28) + hash(seed + 4) * H) % (H + 20));
+    const a = 0.1 + (Math.sin(t * 1.6 + seed) * 0.5 + 0.5) * 0.32;
+    ctx.fillStyle = rgba('#e4f2fa', a);
+    ctx.beginPath();
+    ctx.arc(x + Math.sin(t + seed) * 8, y, 0.8 + hash(seed + 5) * 1.3, 0, TAU);
+    ctx.fill();
+  }
+  // two ravens crossing the far sky
+  for (let i = 0; i < 2; i++) {
+    const rx = ((t * (14 + i * 5) + i * 330) % (W + 140)) - 70;
+    const ry = 104 + i * 34 + Math.sin(t * 0.8 + i * 2) * 9;
+    const f = Math.sin(t * 6 + i * 1.7);
+    ctx.save();
+    ctx.translate(rx, ry);
+    ctx.scale(1.2 - i * 0.25, 1.2 - i * 0.25);
+    ctx.fillStyle = 'rgba(8,12,17,0.75)';
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 5, 1.8, 0, 0, TAU);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(-1, -1); ctx.quadraticCurveTo(-8, -3 - f * 4, -15, -2 + f * 2); ctx.quadraticCurveTo(-7, 1, -1, 1.2); ctx.closePath();
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(1, -1); ctx.quadraticCurveTo(8, -3 - f * 4, 15, -2 + f * 2); ctx.quadraticCurveTo(7, 1, 1, 1.2); ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // title lockup
+  const titleY = 152;
+  text(ctx, 'THE SAGA OF THE LAST OATH-KEEPER', W / 2, titleY - 68, {
+    size: 10, align: 'center', color: rgba(GOLD, 0.68), spacing: 5, display: true,
+  });
+  text(ctx, 'RAGNARÖK', W / 2, titleY, {
+    size: 78, align: 'center', color: '#f3ead9', spacing: 15, display: true, weight: '500',
+    shadow: 'rgba(0,0,0,0.9)',
+  });
+  const underline = ctx.createLinearGradient(W / 2 - 240, 0, W / 2 + 240, 0);
+  underline.addColorStop(0, 'rgba(216,189,134,0)');
+  underline.addColorStop(0.5, 'rgba(216,189,134,0.6)');
+  underline.addColorStop(1, 'rgba(216,189,134,0)');
+  ctx.fillStyle = underline;
+  ctx.fillRect(W / 2 - 240, titleY + 15, 480, 1);
+  text(ctx, 'THE LAST OATH', W / 2, titleY + 44, {
+    size: 19, align: 'center', color: GOLD, spacing: 11, display: true, weight: '500',
+    shadow: 'rgba(0,0,0,0.8)',
+  });
+  ornament(ctx, W / 2, titleY + 68, 300, GOLD, 0.8);
+
+  const baseY = 326;
+  items.forEach((label, i) => {
+    drawButton(ctx, label, W / 2, baseY + i * 43, sel === i, t, false, 330);
+  });
+
+  // save summary plaque
+  if (saveInfo) {
+    const y = baseY + items.length * 43 + 8;
+    ctx.save();
+    const a = 0.6 + Math.sin(t * 1.8) * 0.08;
+    ctx.fillStyle = 'rgba(8,13,19,0.5)';
+    rrect(ctx, W / 2 - 215, y - 14, 430, 27, 2);
+    ctx.fill();
+    ctx.strokeStyle = rgba(GOLD, 0.18);
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    text(ctx, saveInfo, W / 2, y + 4, { size: 12, align: 'center', color: rgba('#cbd5db', a), spacing: 1.4, italic: true });
+    ctx.restore();
+  }
+
+  text(ctx, 'Walk the broken realms. Keep the oath. Choose what the tree becomes.', W / 2, H - 62, {
+    size: 16, align: 'center', color: 'rgba(220,226,232,0.7)', spacing: 0.4, italic: true,
+    shadow: 'rgba(0,0,0,0.8)',
+  });
+  text(ctx, '↑ ↓  choose     ENTER  confirm     click  select', W / 2, H - 36, {
+    size: 10, align: 'center', color: 'rgba(190,202,210,0.46)', spacing: 2.4,
+  });
+  if (stats) {
+    text(ctx, stats, W - 26, H - 20, { size: 10, align: 'right', color: 'rgba(190,202,210,0.36)', spacing: 1.2 });
+  }
+  text(ctx, 'v2.0  ·  THE STUDY EDITION', 26, H - 20, { size: 9, color: 'rgba(190,202,210,0.28)', spacing: 1.8, display: true });
   drawVignette(ctx, 1);
   ctx.restore();
 }
@@ -166,7 +285,7 @@ function heartIcon(ctx, x, y, filled, s = 1) {
   ctx.closePath();
   if (filled) {
     const g = ctx.createLinearGradient(0, -8, 0, 8);
-    g.addColorStop(0, '#f0a0a0');
+    g.addColorStop(0, '#f2aaaa');
     g.addColorStop(0.5, '#c34a4a');
     g.addColorStop(1, '#7d2222');
     ctx.fillStyle = g;
@@ -174,16 +293,16 @@ function heartIcon(ctx, x, y, filled, s = 1) {
     ctx.strokeStyle = '#2a0f12';
     ctx.lineWidth = 1.2;
     ctx.stroke();
-    ctx.strokeStyle = 'rgba(255,220,220,0.5)';
+    ctx.strokeStyle = 'rgba(255,225,225,0.55)';
     ctx.lineWidth = 0.9;
     ctx.beginPath();
     ctx.moveTo(-4, -4);
     ctx.quadraticCurveTo(-7, 0, -2, 3);
     ctx.stroke();
   } else {
-    ctx.fillStyle = 'rgba(20,22,26,0.55)';
+    ctx.fillStyle = 'rgba(14,18,24,0.62)';
     ctx.fill();
-    ctx.strokeStyle = 'rgba(200,190,180,0.35)';
+    ctx.strokeStyle = 'rgba(200,190,180,0.36)';
     ctx.lineWidth = 1.1;
     ctx.stroke();
   }
@@ -209,10 +328,10 @@ function meadIcon(ctx, x, y, filled) {
     ctx.strokeStyle = '#2a1a0c';
     ctx.lineWidth = 1;
     ctx.stroke();
-    ctx.fillStyle = '#f5e2b0';
+    ctx.fillStyle = '#f7e4b4';
     ctx.fillRect(-5, -8, 10, 2.5);
   } else {
-    ctx.fillStyle = 'rgba(20,22,26,0.5)';
+    ctx.fillStyle = 'rgba(14,18,24,0.55)';
     ctx.fill();
     ctx.strokeStyle = 'rgba(200,190,180,0.3)';
     ctx.lineWidth = 1;
@@ -224,7 +343,7 @@ function meadIcon(ctx, x, y, filled) {
 function axeIcon(ctx, x, y, filled) {
   ctx.save();
   ctx.translate(x, y);
-  ctx.globalAlpha = filled ? 1 : 0.32;
+  ctx.globalAlpha = filled ? 1 : 0.3;
   ctx.strokeStyle = filled ? '#7a5730' : 'rgba(200,190,180,0.6)';
   ctx.lineWidth = 2;
   ctx.lineCap = 'round';
@@ -237,99 +356,167 @@ function axeIcon(ctx, x, y, filled) {
   ctx.quadraticCurveTo(8, -4, 6, 2);
   ctx.lineTo(0, 1);
   ctx.closePath();
-  ctx.fillStyle = filled ? '#dfe8ef' : 'rgba(120,130,140,0.45)';
+  ctx.fillStyle = filled ? '#dfe8ef' : 'rgba(120,130,140,0.4)';
   ctx.fill();
-  ctx.strokeStyle = filled ? '#2b333a' : 'rgba(160,160,160,0.4)';
+  ctx.strokeStyle = filled ? '#2b333a' : 'rgba(160,160,160,0.35)';
   ctx.lineWidth = 0.9;
   ctx.stroke();
   ctx.restore();
 }
 
+function diamond(ctx, x, y, r, fill, stroke = null) {
+  ctx.beginPath();
+  ctx.moveTo(x, y - r);
+  ctx.lineTo(x + r, y);
+  ctx.lineTo(x, y + r);
+  ctx.lineTo(x - r, y);
+  ctx.closePath();
+  if (fill) {
+    ctx.fillStyle = fill;
+    ctx.fill();
+  }
+  if (stroke) {
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  }
+}
+
 export function drawHUD(ctx, game, t) {
   const p = game.player;
   ctx.save();
-  const hx = 30;
-  const hy = 34;
+
+  // vitality plate
+  const plateW = Math.max(176, 44 + p.hpMax * 22);
+  const plateH = 78;
+  const pg = ctx.createLinearGradient(22, 18, 22 + plateW, 18 + plateH);
+  pg.addColorStop(0, 'rgba(5,9,14,0.72)');
+  pg.addColorStop(0.7, 'rgba(5,9,14,0.42)');
+  pg.addColorStop(1, 'rgba(5,9,14,0)');
+  ctx.fillStyle = pg;
+  rrect(ctx, 18, 16, plateW + 26, plateH, 3);
+  ctx.fill();
+  ctx.fillStyle = 'rgba(216,189,134,0.35)';
+  ctx.fillRect(22, 18, 2, 56);
+
+  const hx = 38;
+  const hy = 38;
   for (let i = 0; i < p.hpMax; i++) {
-    heartIcon(ctx, hx + i * 22, hy, i < p.hp);
+    const low = i === Math.max(0, p.hp - 1) && p.hp / p.hpMax < 0.4;
+    heartIcon(ctx, hx + i * 22, hy + (low ? Math.sin(t * 7) * 1.2 : 0), i < p.hp);
   }
-  for (let i = 0; i < p.meadMax; i++) {
-    meadIcon(ctx, hx + 4 + i * 18, hy + 26, i < p.mead);
-  }
-  const axeX = hx + 4 + p.meadMax * 18 + 10;
-  for (let i = 0; i < (p.axeMax || 0); i++) {
-    axeIcon(ctx, axeX + i * 17, hy + 26, i < p.axes);
-  }
+  for (let i = 0; i < p.meadMax; i++) meadIcon(ctx, hx + 4 + i * 18, hy + 25, i < p.mead);
+  const axeX = hx + 4 + p.meadMax * 18 + 12;
+  for (let i = 0; i < (p.axeMax || 0); i++) axeIcon(ctx, axeX + i * 17, hy + 25, i < p.axes);
+
   if (game.shards > 0) {
     ctx.save();
-    ctx.translate(hx, hy + 50);
-    ctx.beginPath();
-    ctx.moveTo(0, -6);
-    ctx.lineTo(5, 0);
-    ctx.lineTo(0, 6);
-    ctx.lineTo(-5, 0);
-    ctx.closePath();
-    ctx.fillStyle = 'rgba(200,180,255,0.9)';
-    ctx.fill();
+    ctx.translate(30, 75);
+    diamond(ctx, 0, 0, 6, 'rgba(200,180,255,0.9)', 'rgba(255,255,255,0.55)');
     ctx.restore();
-    text(ctx, String(game.shards), hx + 12, hy + 54, { size: 13, color: 'rgba(220,214,232,0.8)' });
+    text(ctx, String(game.shards), 43, 80, { size: 13, color: 'rgba(224,218,236,0.86)', weight: '500' });
   }
-  const abil = [];
-  abil.push(['AXE', 'F']);
-  if (game.hasDash) abil.push(['DASH', 'SHIFT']);
-  if (game.hasDoubleJump) abil.push(['WOLF LEAP', 'JUMP x2']);
-  let ay = H - 42;
+
+  // ability pills
+  const abil = [['STUDY', 'C', true], ['AXE', 'F', true]];
+  if (game.hasDash) abil.push(['DASH', 'SHIFT', true]);
+  if (game.hasDoubleJump) abil.push(["WOLF'S LEAP", 'JUMP x2', true]);
+  let ay = H - 30;
   for (const [name, key] of abil.reverse()) {
-    text(ctx, name, 30, ay, { size: 10, color: 'rgba(190,220,235,0.5)', spacing: 2 });
-    text(ctx, key, 30 + ctx.measureText(name).width + 62, ay, { size: 10, color: 'rgba(190,220,235,0.3)', spacing: 1 });
-    ay -= 16;
+    ctx.fillStyle = 'rgba(6,10,15,0.5)';
+    rrect(ctx, 24, ay - 14, 176, 21, 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(216,189,134,0.4)';
+    ctx.fillRect(24, ay - 14, 2, 21);
+    text(ctx, name, 34, ay + 1, { size: 10, color: 'rgba(200,224,236,0.72)', spacing: 1.6, display: true });
+    text(ctx, key, 190, ay + 1, { size: 10, align: 'right', color: 'rgba(200,212,220,0.44)', spacing: 1.2, display: true });
+    ay -= 25;
   }
+
+  // oath objective
   const obj = game.objective ? game.objective() : '';
   if (obj) {
-    text(ctx, 'OATH', W - 30, 30, { size: 10, align: 'right', color: 'rgba(216,189,134,0.62)', spacing: 3 });
-    text(ctx, obj, W - 30, 50, { size: 13, align: 'right', color: 'rgba(232,226,214,0.9)', shadow: 'rgba(0,0,0,0.85)' });
+    ctx.font = `500 15px ${BODY_FONT}`;
+    const tw = Math.min(360, ctx.measureText(obj).width + 28);
+    const ox = W - 26 - tw;
+    const og = ctx.createLinearGradient(ox, 20, W - 26, 80);
+    og.addColorStop(0, 'rgba(5,9,14,0)');
+    og.addColorStop(0.35, 'rgba(5,9,14,0.52)');
+    og.addColorStop(1, 'rgba(5,9,14,0.62)');
+    ctx.fillStyle = og;
+    rrect(ctx, ox - 12, 18, tw + 22, 68, 3);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(216,189,134,0.5)';
+    ctx.fillRect(W - 28, 22, 2, 44);
+    diamond(ctx, W - 62, 34, 4.5, rgba(GOLD, 0.9), null);
+    text(ctx, 'OATH', W - 40, 33, { size: 10, align: 'right', color: 'rgba(216,189,134,0.75)', spacing: 3, display: true });
+    const rows = wrapText(ctx, obj, 320, 15);
+    rows.slice(0, 2).forEach((row, i) => {
+      text(ctx, row, W - 40, 54 + i * 18, {
+        size: 15, align: 'right', color: 'rgba(238,232,220,0.92)', shadow: 'rgba(0,0,0,0.85)',
+      });
+    });
   }
-  ctx.restore();
 
+  // boss bar
   if (game.bossFight && !game.bossFight.dead && game.bossFight.state !== 'dormant') {
     const b = game.bossFight;
-    const w = 430;
+    const w = 450;
     const x = W / 2 - w / 2;
-    const y = H - 62;
-    ctx.save();
-    ctx.fillStyle = 'rgba(6,8,12,0.72)';
-    ctx.fillRect(x - 14, y - 26, w + 28, 46);
-    ctx.strokeStyle = 'rgba(200,170,120,0.35)';
+    const y = H - 64;
+    ctx.fillStyle = 'rgba(5,8,12,0.78)';
+    rrect(ctx, x - 18, y - 31, w + 36, 54, 3);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(216,189,134,0.32)';
     ctx.lineWidth = 1;
-    ctx.strokeRect(x - 14.5, y - 26.5, w + 29, 47);
-    text(ctx, b.name, W / 2, y - 8, { size: 15, align: 'center', color: '#e8dcc4', spacing: 4 });
-    ctx.fillStyle = 'rgba(30,14,16,0.9)';
-    ctx.fillRect(x, y + 2, w, 8);
+    rrect(ctx, x - 17.5, y - 30.5, w + 35, 53, 3);
+    ctx.stroke();
+    text(ctx, b.name.toUpperCase(), W / 2, y - 11, {
+      size: 15, align: 'center', color: '#eee4cf', spacing: 4, display: true, weight: '500',
+      shadow: 'rgba(0,0,0,0.9)',
+    });
+    text(ctx, b.subtitle, W / 2, y + 2, { size: 11, align: 'center', color: 'rgba(216,189,134,0.62)', italic: true });
+    ctx.fillStyle = 'rgba(24,12,15,0.95)';
+    ctx.fillRect(x, y + 9, w, 8);
     const pct = b.barPct;
     const g = ctx.createLinearGradient(x, y, x + w, y);
     g.addColorStop(0, '#8a2230');
-    g.addColorStop(0.6, '#c8433f');
+    g.addColorStop(0.55, '#c8433f');
     g.addColorStop(1, '#e8a06a');
     ctx.fillStyle = g;
-    ctx.fillRect(x, y + 2, w * pct, 8);
-    ctx.strokeStyle = 'rgba(0,0,0,0.6)';
-    ctx.strokeRect(x + 0.5, y + 2.5, w - 1, 7);
-    ctx.fillStyle = 'rgba(255,255,255,0.12)';
-    ctx.fillRect(x, y + 2, w * pct, 2);
-    ctx.restore();
+    ctx.fillRect(x, y + 9, w * pct, 8);
+    ctx.fillStyle = 'rgba(255,255,255,0.16)';
+    ctx.fillRect(x, y + 9, w * pct, 2);
+    ctx.fillStyle = 'rgba(10,8,10,0.8)';
+    ctx.fillRect(x + w * 0.5 - 1, y + 7, 2, 12);
+    ctx.strokeStyle = 'rgba(0,0,0,0.7)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x + 0.5, y + 9.5, w - 1, 7);
   }
+  ctx.restore();
 }
 
 export function drawBanner(ctx, game) {
   if (game.roomBanner <= 0) return;
-  const t = game.roomBanner;
-  const a = t > 2.6 ? (3.4 - t) / 0.8 : Math.min(1, t / 1.1);
+  const rt = game.roomBanner;
+  const elapsed = 3.2 - rt;
+  const a = clamp(elapsed / 0.55, 0, 1) * clamp(rt / 0.8, 0, 1);
+  if (a <= 0.01) return;
   ctx.save();
-  ctx.globalAlpha = clamp(a, 0, 1);
-  const y = 96;
-  text(ctx, game.room.name, W / 2, y, { size: 30, align: 'center', color: '#e9e2d2', spacing: 6, weight: '300', shadow: 'rgba(0,0,0,0.9)' });
-  text(ctx, game.room.subtitle, W / 2, y + 24, { size: 13, align: 'center', color: rgba(GOLD, 0.85), spacing: 2, italic: true });
-  ornament(ctx, W / 2, y + 42, 200, GOLD, 0.5 * a);
+  ctx.globalAlpha = a;
+  const y = 98 - (1 - clamp(elapsed / 0.55, 0, 1)) * 10;
+  const g = ctx.createLinearGradient(W / 2 - 300, 0, W / 2 + 300, 0);
+  g.addColorStop(0, 'rgba(4,7,11,0)');
+  g.addColorStop(0.5, 'rgba(4,7,11,0.5)');
+  g.addColorStop(1, 'rgba(4,7,11,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(W / 2 - 300, y - 34, 600, 88);
+  text(ctx, game.room.name.toUpperCase(), W / 2, y, {
+    size: 28, align: 'center', color: '#f0e8d8', spacing: 7, display: true, weight: '500',
+    shadow: 'rgba(0,0,0,0.9)',
+  });
+  text(ctx, game.room.subtitle, W / 2, y + 24, { size: 15, align: 'center', color: rgba(GOLD, 0.88), spacing: 0.8, italic: true });
+  ornament(ctx, W / 2, y + 41, 230, GOLD, 0.6);
   ctx.restore();
 }
 
@@ -339,118 +526,347 @@ export function drawMessage(ctx, game) {
   const a = Math.min(1, m.t / 0.6) * Math.min(1, (m.max - m.t) / 0.3);
   ctx.save();
   ctx.globalAlpha = clamp(a, 0, 1);
-  const lines = wrapText(ctx, m.text, 620, 16);
-  const h = lines.length * 22 + 18;
-  const y = H - 128 - h;
-  ctx.fillStyle = 'rgba(6,9,13,0.6)';
-  ctx.fillRect(W / 2 - 330, y, 660, h);
-  ctx.strokeStyle = 'rgba(216,189,134,0.22)';
+  const lines = wrapText(ctx, m.text, 620, 17);
+  const h = lines.length * 23 + 24;
+  const y = H - 146 - h;
+  const g = ctx.createLinearGradient(0, y, 0, y + h);
+  g.addColorStop(0, 'rgba(6,10,15,0.84)');
+  g.addColorStop(1, 'rgba(4,7,11,0.62)');
+  ctx.fillStyle = g;
+  rrect(ctx, W / 2 - 340, y, 680, h, 3);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(216,189,134,0.26)';
   ctx.lineWidth = 1;
-  ctx.strokeRect(W / 2 - 330.5, y + 0.5, 661, h - 1);
+  rrect(ctx, W / 2 - 339.5, y + 0.5, 679, h - 1, 3);
+  ctx.stroke();
+  ctx.fillStyle = rgba(GOLD, 0.75);
+  diamond(ctx, W / 2 - 324, y + h / 2, 3.5, rgba(GOLD, 0.75));
+  diamond(ctx, W / 2 + 324, y + h / 2, 3.5, rgba(GOLD, 0.75));
   lines.forEach((ln, i) => {
-    text(ctx, ln, W / 2, y + 24 + i * 22, { size: 16, align: 'center', color: '#e6dfd0' });
+    text(ctx, ln, W / 2, y + 27 + i * 23, { size: 17, align: 'center', color: '#ede5d6' });
   });
   ctx.restore();
 }
 
 export function drawInteractPrompt(ctx, game) {
-  if (!game.nearInteract || game.loreOpen || game.transition) return;
+  if (!game.nearInteract || game.loreOpen || game.transition || game.dialogueOpen) return;
   const p = game.player;
-  const x = clamp(p.x - game.cam.x, 90, W - 90);
-  const y = clamp(p.y - game.cam.y - 76, 60, H - 60);
+  const x = clamp(p.x - game.cam.x, 120, W - 120);
+  const y = clamp(p.y - game.cam.y - 78, 70, H - 84);
   ctx.save();
-  const a = 0.7 + Math.sin(game.time * 3) * 0.2;
+  const a = 0.82 + Math.sin(game.time * 3) * 0.12;
   ctx.globalAlpha = a;
-  const label = `[E]  ${game.nearInteract.text}`;
-  ctx.font = "14px 'Iowan Old Style', Palatino, Georgia, serif";
-  const w = ctx.measureText(label).width + 26;
-  ctx.fillStyle = 'rgba(6,9,13,0.78)';
-  ctx.fillRect(x - w / 2, y - 16, w, 24);
+  const label = game.nearInteract.text;
+  ctx.font = `500 16px ${BODY_FONT}`;
+  const tw = ctx.measureText(label).width;
+  const w = tw + 66;
+  ctx.fillStyle = 'rgba(5,9,14,0.86)';
+  rrect(ctx, x - w / 2, y - 18, w, 30, 15);
+  ctx.fill();
   ctx.strokeStyle = 'rgba(216,189,134,0.5)';
-  ctx.strokeRect(x - w / 2 + 0.5, y - 15.5, w - 1, 23);
-  text(ctx, label, x, y + 1, { size: 14, align: 'center', color: '#efe6d2', spacing: 0.5 });
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.fillStyle = rgba(GOLD, 0.92);
+  ctx.beginPath();
+  ctx.arc(x - w / 2 + 19, y - 3, 10, 0, TAU);
+  ctx.fill();
+  text(ctx, 'E', x - w / 2 + 19, y + 1.5, { size: 12, align: 'center', color: '#0b1016', display: true, weight: '600' });
+  text(ctx, label, x + 12, y + 1.5, { size: 16, align: 'center', color: '#f1e8d5', spacing: 0.2 });
   ctx.restore();
 }
 
 export function drawLore(ctx, game, t) {
   if (!game.loreOpen) return;
   const l = game.loreOpen;
-  const a = Math.min(1, (l.t || 0) + 0.2);
+  const openK = easeOutCubic(clamp((l.t || 0) / 0.28, 0, 1));
   ctx.save();
-  ctx.fillStyle = 'rgba(3,5,8,0.55)';
+  ctx.fillStyle = `rgba(3,5,8,${0.58 * openK})`;
   ctx.fillRect(0, 0, W, H);
-  const w = 660;
-  const h = 250;
-  const x = W / 2 - w / 2;
-  const y = H / 2 - h / 2 + 20;
-  panel(ctx, x, y, w, h, 0.92);
-  text(ctx, l.title, W / 2, y + 46, { size: 26, align: 'center', color: '#efe6d2', spacing: 4, weight: '300' });
-  ornament(ctx, W / 2, y + 62, 220);
-  l.lines.forEach((ln, i) => {
-    const lines = wrapText(ctx, ln, w - 90, 16);
-    lines.forEach((line, j) => {
-      text(ctx, line, W / 2, y + 96 + i * 40 + j * 21, {
-        size: 16, align: 'center', color: 'rgba(226,220,206,0.86)', italic: true,
-      });
-    });
+  // lay out first so the panel can fit any entry
+  ctx.font = `500 18px ${BODY_FONT}`;
+  const w = 690;
+  const innerW = w - 104;
+  const rows = [];
+  l.lines.forEach((ln, li) => {
+    const parts = wrapText(ctx, ln, innerW, 18);
+    parts.forEach((row, j) => rows.push({ row, gap: j === parts.length - 1 ? 15 : 25 }));
   });
-  text(ctx, 'E  or  ESC  to close', W / 2, y + h - 18, { size: 11, align: 'center', color: 'rgba(200,208,216,0.4)', spacing: 2 });
+  const textH = rows.reduce((s, r) => s + r.gap, 0);
+  const h = 158 + textH + 50;
+  const x = W / 2 - w / 2;
+  const y = H / 2 - h / 2 + 12 + (1 - openK) * 16;
+  ctx.globalAlpha = openK;
+  panel(ctx, x, y, w, h, 0.95);
+  ctx.fillStyle = 'rgba(159,232,255,0.05)';
+  ctx.fillRect(x + 1, y + 1, w - 2, 76);
+  text(ctx, 'RUNE STONE', W / 2, y + 31, { size: 10, align: 'center', color: 'rgba(216,189,134,0.7)', spacing: 3.6, display: true });
+  text(ctx, l.title, W / 2, y + 64, { size: 27, align: 'center', color: '#f2e9d8', spacing: 2.4, display: true, weight: '500' });
+  ornament(ctx, W / 2, y + 80, 230, GOLD, 0.65);
+  let ly = y + 112;
+  rows.forEach((r, i) => {
+    text(ctx, r.row, W / 2, ly, { size: 18, align: 'center', color: 'rgba(234,227,214,0.92)', italic: true });
+    ly += r.gap;
+  });
+  const note = l.isNew ? 'NEW LORE RECORDED IN THE STUDY  ·  PRESS C TO STUDY IT' : 'RECORDED IN THE STUDY  ·  PRESS C TO OPEN IT';
+  ctx.fillStyle = rgba(GOLD, 0.2);
+  ctx.fillRect(x + 40, y + h - 58, w - 80, 1);
+  text(ctx, note, W / 2, y + h - 34, { size: 9, align: 'center', color: rgba(GOLD, 0.74), spacing: 2.2, display: true });
+  text(ctx, 'E  or  ESC  to close', W / 2, y + h - 16, { size: 11, align: 'center', color: 'rgba(200,208,216,0.46)', spacing: 1.8 });
   ctx.restore();
 }
 
-export const PAUSE_ITEMS = ['RESUME', 'MAP', 'CONTROLS', 'SOUND', 'ABANDON RUN'];
+// Vector traveller sigils: drawn with paths so they never depend on fallback fonts.
+function drawTravellerSigil(ctx, x, y, kind) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  if (kind === 'shade') {
+    ctx.strokeStyle = rgba(CYAN, 0.85);
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.arc(2.5, 0, 12, 0.55, Math.PI * 1.6);
+    ctx.stroke();
+    ctx.fillStyle = rgba(CYAN, 0.9);
+    ctx.beginPath();
+    ctx.arc(9.5, -4.5, 2.2, 0, TAU);
+    ctx.fill();
+    ctx.strokeStyle = rgba(GOLD, 0.4);
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(0, 0, 19, Math.PI * 0.15, Math.PI * 0.85);
+    ctx.stroke();
+  } else if (kind === 'skald') {
+    ctx.strokeStyle = rgba(GOLD, 0.88);
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.moveTo(-1, -14);
+    ctx.lineTo(-1, 14);
+    ctx.moveTo(-1, -3);
+    ctx.lineTo(9, -13);
+    ctx.moveTo(-1, -3);
+    ctx.lineTo(-11, -13);
+    ctx.stroke();
+  } else {
+    ctx.strokeStyle = rgba(GOLD, 0.88);
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.moveTo(-6, -14);
+    ctx.lineTo(-6, 14);
+    ctx.moveTo(-6, -14);
+    ctx.lineTo(7, -8);
+    ctx.lineTo(-6, -1);
+    ctx.moveTo(-6, -1);
+    ctx.lineTo(8, 13);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+export function drawDialogue(ctx, game, t) {
+  const d = game.dialogueOpen;
+  if (!d) return;
+  const line = d.lines[d.line] || '';
+  const shown = d.line === d.lines.length - 1 && d.full ? line : line.slice(0, Math.floor((d.chars || 0)));
+  const x = 96;
+  const w = W - 192;
+  const h = 136;
+  const y = H - h - 26;
+  ctx.save();
+  ctx.fillStyle = 'rgba(3,6,10,0.42)';
+  ctx.fillRect(0, H - 200, W, 200);
+  panel(ctx, x, y, w, h, 0.94);
+  // portrait medallion
+  const px = x + 48;
+  const py = y + 58;
+  ctx.fillStyle = 'rgba(20,30,40,0.9)';
+  ctx.beginPath();
+  ctx.arc(px, py, 31, 0, TAU);
+  ctx.fill();
+  ctx.strokeStyle = rgba(GOLD, 0.55);
+  ctx.lineWidth = 1.4;
+  ctx.stroke();
+  ctx.strokeStyle = rgba(GOLD, 0.22);
+  ctx.beginPath();
+  ctx.arc(px, py, 25, 0, TAU);
+  ctx.stroke();
+  drawTravellerSigil(ctx, px, py, d.npc.kind);
+  text(ctx, d.npc.name.toUpperCase(), x + 96, y + 36, {
+    size: 15, color: BONE, spacing: 2.4, display: true, weight: '500',
+  });
+  text(ctx, 'TRAVELLER', x + w - 28, y + 34, {
+    size: 9, align: 'right', color: 'rgba(200,190,160,0.42)', spacing: 2,
+  });
+  ctx.fillStyle = rgba(GOLD, 0.22);
+  ctx.fillRect(x + 96, y + 48, w - 130, 1);
+  const rows = wrapText(ctx, shown, w - 140, 19);
+  rows.slice(0, 3).forEach((row, i) => {
+    text(ctx, row, x + 96, y + 76 + i * 24, { size: 19, color: 'rgba(236,229,216,0.94)' });
+  });
+  const done = shown.length >= line.length;
+  text(ctx, done ? (d.line < d.lines.length - 1 ? 'E / ENTER  continue' : 'E / ENTER  close') : '...', x + w - 28, y + h - 16, {
+    size: 11, align: 'right', color: rgba(GOLD, 0.66), spacing: 1.6,
+  });
+  // line pips
+  for (let i = 0; i < d.lines.length; i++) {
+    ctx.fillStyle = i === d.line ? rgba(GOLD, 0.85) : 'rgba(180,190,200,0.22)';
+    ctx.beginPath();
+    ctx.arc(x + 98 + i * 12, y + h - 20, i === d.line ? 2.6 : 1.8, 0, TAU);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+export const PAUSE_ITEMS = ['RESUME', 'STUDY', 'MAP', 'CONTROLS', 'SETTINGS', 'ABANDON RUN'];
 
 export function drawPause(ctx, game, sel, t, muted) {
   ctx.save();
-  ctx.fillStyle = 'rgba(3,5,8,0.72)';
+  ctx.fillStyle = 'rgba(3,5,8,0.76)';
   ctx.fillRect(0, 0, W, H);
-  const w = 420;
-  const h = 360;
+  const w = 430;
+  const h = 436;
   const x = W / 2 - w / 2;
   const y = H / 2 - h / 2;
   panel(ctx, x, y, w, h);
-  text(ctx, 'THE OATH WAITS', W / 2, y + 50, { size: 22, align: 'center', color: '#efe6d2', spacing: 5, weight: '300' });
-  ornament(ctx, W / 2, y + 66, 180);
+  text(ctx, 'THE OATH WAITS', W / 2, y + 48, { size: 23, align: 'center', color: '#f0e8d8', spacing: 4.4, display: true, weight: '500' });
+  text(ctx, game.room ? game.room.name : '', W / 2, y + 68, { size: 13, align: 'center', color: rgba(GOLD, 0.6), italic: true });
+  ornament(ctx, W / 2, y + 84, 190);
   PAUSE_ITEMS.forEach((label, i) => {
-    const l = label === 'SOUND' ? `SOUND   ${muted ? 'OFF' : 'ON'}` : label;
-    drawButton(ctx, l, W / 2, y + 118 + i * 46, sel === i, t, true);
+    let l = label;
+    if (label === 'STUDY') l = `STUDY   ${insightOf(game.study)}/${totalStudyEntries()}`;
+    if (label === 'SETTINGS' && muted) l = 'SETTINGS   (MUTED)';
+    drawButton(ctx, l, W / 2, y + 123 + i * 40, sel === i, t, true, 300);
   });
-  text(ctx, `deaths ${game.deaths}   shards ${game.shards}`, W / 2, y + h - 18, {
-    size: 11, align: 'center', color: 'rgba(200,208,216,0.35)', spacing: 1,
+  const done = game.study.studiedLore.length + game.study.studiedBeasts.length;
+  text(ctx, `falls ${game.deaths}   ·   shards ${game.shards}   ·   insight ${done}`, W / 2, y + h - 34, {
+    size: 11, align: 'center', color: 'rgba(200,208,216,0.44)', spacing: 1.2,
+  });
+  text(ctx, '↑ ↓ choose    ENTER confirm    ESC resume', W / 2, y + h - 16, {
+    size: 9, align: 'center', color: 'rgba(200,208,216,0.32)', spacing: 1.6,
   });
   ctx.restore();
 }
 
 export function drawControls(ctx, t) {
   ctx.save();
-  ctx.fillStyle = 'rgba(3,5,8,0.8)';
+  ctx.fillStyle = 'rgba(3,5,8,0.84)';
   ctx.fillRect(0, 0, W, H);
-  const w = 700;
-  const h = 430;
+  const w = 760;
+  const h = 482;
   const x = W / 2 - w / 2;
   const y = H / 2 - h / 2;
   panel(ctx, x, y, w, h);
-  text(ctx, 'THE OATH-KEEPER', W / 2, y + 46, { size: 24, align: 'center', color: '#efe6d2', spacing: 5, weight: '300' });
-  ornament(ctx, W / 2, y + 64, 240);
+  text(ctx, 'THE OATH-KEEPER', W / 2, y + 44, { size: 24, align: 'center', color: '#f0e8d8', spacing: 4.6, display: true, weight: '500' });
+  ornament(ctx, W / 2, y + 61, 250);
   const rows = [
-    ['A  D   /   ←  →', 'Walk and run'],
-    ['SPACE  /  Z', 'Jump  (again in air: Wolf\'s Leap)'],
-    ['J  /  X', 'Strike  (combo of three)'],
-    ['SHIFT  /  K', 'Rune dash — pass through danger'],
-    ['L  /  V', 'Drink mead, mend two wounds'],
-    ['E', 'Rest, read, remember'],
-    ['TAB  /  M', 'Map of the fractured realms'],
-    ['ESC  /  P', 'Pause'],
+    ['A  D   /   ARROWS', 'Walk. Tap twice in one direction to sprint.'],
+    ['SPACE  /  Z', "Jump. Press again in the air for Wolf's Leap."],
+    ['J  /  X', 'Strike. Chain three blows for a heavy spin.'],
+    ['F  /  Q', 'Throw a hand axe. It returns; two may be carried.'],
+    ['SHIFT  /  K', 'Rune dash. Pass through danger unharmed.'],
+    ['L  /  V', 'Drink mead. Mend wounds; the Study can strengthen it.'],
+    ['E', 'Rest at shrines, read rune stones, speak with travellers.'],
+    ['C  /  U', 'Open the Study: lore, beasts, and oath boons.'],
+    ['TAB  /  M', 'Map of the fractured realms.'],
+    ['ESC  /  P', 'Pause: Study, Settings, Map and more.'],
   ];
   rows.forEach(([k, d], i) => {
-    const yy = y + 104 + i * 34;
-    text(ctx, k, x + 60, yy, { size: 15, color: GOLD, spacing: 1 });
-    text(ctx, d, x + 280, yy, { size: 15, color: 'rgba(230,224,212,0.85)' });
+    const yy = y + 100 + i * 31;
+    if (i % 2 === 0) {
+      ctx.fillStyle = 'rgba(216,189,134,0.035)';
+      ctx.fillRect(x + 40, yy - 19, w - 80, 28);
+    }
+    text(ctx, k, x + 62, yy, { size: 12, color: GOLD, spacing: 1.4, display: true });
+    text(ctx, d, x + 268, yy, { size: 16, color: 'rgba(232,226,214,0.88)' });
   });
-  text(ctx, 'Gamepad supported: A jump, X strike, B dash, Y mead, D-pad move.', W / 2, y + h - 44, {
-    size: 12, align: 'center', color: 'rgba(200,208,216,0.45)',
+  text(ctx, 'Gamepad: stick / D-pad move · A jump · X strike · B dash · Y interact · LB throw · Start pause.', W / 2, y + h - 38, {
+    size: 11, align: 'center', color: 'rgba(200,208,216,0.44)',
   });
-  text(ctx, 'ENTER  or  ESC  to return', W / 2, y + h - 20, { size: 11, align: 'center', color: 'rgba(200,208,216,0.4)', spacing: 2 });
+  text(ctx, 'ENTER  /  ESC  /  E   return', W / 2, y + h - 17, { size: 9, align: 'center', color: 'rgba(200,208,216,0.36)', spacing: 1.8 });
+  ctx.restore();
+}
+
+export const SETTING_ROWS = [
+  { key: 'music', label: 'MUSIC', type: 'slider' },
+  { key: 'ambience', label: 'AMBIENCE', type: 'slider' },
+  { key: 'sfx', label: 'EFFECTS', type: 'slider' },
+  { key: 'shake', label: 'SCREEN SHAKE', type: 'slider' },
+  { key: 'renderScale', label: 'RENDER SCALE', type: 'choice', options: ['auto', 'high', '4k'], labels: ['AUTO', 'HIGH', '4K'] },
+  { key: 'muted', label: 'MASTER MUTE', type: 'toggle' },
+];
+
+export function drawSettings(ctx, t, sel, settings, qualityInfo = '') {
+  ctx.save();
+  ctx.fillStyle = 'rgba(3,5,8,0.84)';
+  ctx.fillRect(0, 0, W, H);
+  const w = 660;
+  const h = 446;
+  const x = W / 2 - w / 2;
+  const y = H / 2 - h / 2;
+  panel(ctx, x, y, w, h);
+  text(ctx, 'SETTINGS', W / 2, y + 44, { size: 24, align: 'center', color: '#f0e8d8', spacing: 5, display: true, weight: '500' });
+  text(ctx, 'Sound, impact and the canvas itself', W / 2, y + 64, { size: 13, align: 'center', color: rgba(GOLD, 0.62), italic: true });
+  ornament(ctx, W / 2, y + 80, 220);
+  SETTING_ROWS.forEach((row, i) => {
+    const yy = y + 118 + i * 48;
+    const active = i === sel;
+    if (active) {
+      ctx.fillStyle = 'rgba(216,189,134,0.08)';
+      ctx.fillRect(x + 40, yy - 15, w - 80, 36);
+      ctx.fillStyle = rgba(GOLD, 0.8);
+      ctx.fillRect(x + 40, yy - 15, 2, 36);
+    }
+    text(ctx, row.label, x + 68, yy + 7, {
+      size: 13, color: active ? BONE : 'rgba(190,200,206,0.72)', spacing: 2.2, display: true, weight: active ? '600' : '500',
+    });
+    const bx = x + 284;
+    const bw = 268;
+    if (row.type === 'slider') {
+      const val = clamp(settings[row.key] ?? 0.5, 0, 1);
+      ctx.fillStyle = 'rgba(20,28,36,0.95)';
+      ctx.fillRect(bx, yy - 1, bw, 5);
+      const g = ctx.createLinearGradient(bx, 0, bx + bw, 0);
+      g.addColorStop(0, '#6b8fa8');
+      g.addColorStop(1, GOLD);
+      ctx.fillStyle = g;
+      ctx.fillRect(bx, yy - 1, bw * val, 5);
+      ctx.fillStyle = active ? '#fff1cc' : 'rgba(216,189,134,0.8)';
+      diamond(ctx, bx + bw * val, yy + 1.5, 6, ctx.fillStyle);
+      text(ctx, `${Math.round(val * 100)}%`, x + w - 54, yy + 7, {
+        size: 13, align: 'right', color: active ? BONE : 'rgba(190,200,206,0.62)', weight: '500',
+      });
+    } else if (row.type === 'choice') {
+      const idx = Math.max(0, row.options.indexOf(settings[row.key]));
+      row.options.forEach((opt, j) => {
+        const ox = bx + j * 92;
+        const on = j === idx;
+        ctx.fillStyle = on ? rgba(GOLD, 0.16) : 'rgba(16,24,32,0.7)';
+        ctx.fillRect(ox, yy - 12, 80, 26);
+        ctx.strokeStyle = on ? rgba(GOLD, 0.7) : 'rgba(150,165,175,0.22)';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(ox + 0.5, yy - 11.5, 79, 25);
+        text(ctx, row.labels[j], ox + 40, yy + 5, {
+          size: 11, align: 'center', color: on ? BONE : 'rgba(160,172,180,0.56)', spacing: 1.6, display: true,
+        });
+      });
+    } else {
+      const on = !!settings[row.key];
+      ctx.fillStyle = on ? rgba(GOLD, 0.18) : 'rgba(16,24,32,0.7)';
+      ctx.fillRect(bx, yy - 12, 92, 26);
+      ctx.strokeStyle = on ? rgba(GOLD, 0.7) : 'rgba(150,165,175,0.25)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(bx + 0.5, yy - 11.5, 91, 25);
+      text(ctx, on ? 'ON' : 'OFF', bx + 46, yy + 5, {
+        size: 11, align: 'center', color: on ? BONE : 'rgba(160,172,180,0.6)', spacing: 1.8, display: true,
+      });
+    }
+  });
+  if (qualityInfo) {
+    text(ctx, qualityInfo, W / 2, y + h - 46, { size: 11, align: 'center', color: 'rgba(170,200,214,0.52)', spacing: 0.8 });
+  }
+  text(ctx, '↑ ↓  choose     A  D  adjust     ENTER  confirm     ESC  return', W / 2, y + h - 22, {
+    size: 10, align: 'center', color: 'rgba(200,208,216,0.44)', spacing: 1.6,
+  });
   ctx.restore();
 }
 
@@ -460,107 +876,165 @@ const MAP_LAYOUT = {
 const MAP_LINKS = [
   ['strand', 'pass'], ['pass', 'barrow'], ['pass', 'fen'], ['fen', 'hall'], ['hall', 'stair'], ['stair', 'root'],
 ];
+const ROOM_BOSS = { hall: 'cairn', root: 'hrimnir' };
 
 export function drawMap(ctx, game, t) {
   ctx.save();
-  ctx.fillStyle = 'rgba(3,5,8,0.86)';
+  ctx.fillStyle = 'rgba(3,5,8,0.88)';
   ctx.fillRect(0, 0, W, H);
-  const w = 820;
-  const h = 500;
+  const w = 840;
+  const h = 504;
   const x = W / 2 - w / 2;
   const y = H / 2 - h / 2;
   panel(ctx, x, y, w, h);
-  text(ctx, 'THE FRACTURED REALMS', W / 2, y + 44, { size: 22, align: 'center', color: '#efe6d2', spacing: 5, weight: '300' });
+  text(ctx, 'THE FRACTURED REALMS', W / 2, y + 44, { size: 22, align: 'center', color: '#f0e8d8', spacing: 4.6, display: true, weight: '500' });
   ornament(ctx, W / 2, y + 60, 260);
-  const cw = 110;
-  const ch = 46;
+  text(ctx, `STUDY  ${insightOf(game.study)} / ${totalStudyEntries()}`, x + w - 36, y + 40, {
+    size: 10, align: 'right', color: rgba(GOLD, 0.6), spacing: 2, display: true,
+  });
+  const cw = 112;
+  const ch = 48;
   const gx = 112;
   const gy = 76;
-  const ox = x + 62;
-  const oy = y + 86;
+  const ox = x + 58;
+  const oy = y + 92;
   const pos = (id) => ({ x: ox + MAP_LAYOUT[id][0] * gx, y: oy + MAP_LAYOUT[id][1] * gy });
-  ctx.strokeStyle = 'rgba(216,189,134,0.22)';
-  ctx.lineWidth = 1.4;
+  // paths
   for (const [a, b] of MAP_LINKS) {
     const pa = pos(a);
     const pb = pos(b);
+    const midX = pa.x + cw + (pb.x - pa.x - cw) / 2;
+    ctx.strokeStyle = 'rgba(216,189,134,0.24)';
+    ctx.lineWidth = 1.4;
     ctx.beginPath();
     ctx.moveTo(pa.x + cw, pa.y + ch / 2);
-    ctx.lineTo(pa.x + cw + (pb.x - pa.x - cw) / 2, pa.y + ch / 2);
-    ctx.lineTo(pa.x + cw + (pb.x - pa.x - cw) / 2, pb.y + ch / 2);
+    ctx.lineTo(midX, pa.y + ch / 2);
+    ctx.lineTo(midX, pb.y + ch / 2);
     ctx.lineTo(pb.x, pb.y + ch / 2);
     ctx.stroke();
+    ctx.fillStyle = 'rgba(216,189,134,0.5)';
+    ctx.beginPath();
+    ctx.arc(midX, pb.y + ch / 2, 2.2, 0, TAU);
+    ctx.fill();
   }
   for (const id of Object.keys(MAP_LAYOUT)) {
     const pnt = pos(id);
     const seen = game.visited && game.visited.has(id);
     const current = game.roomId === id;
-    ctx.fillStyle = seen ? 'rgba(24,32,40,0.9)' : 'rgba(12,15,19,0.7)';
-    ctx.fillRect(pnt.x, pnt.y, cw, ch);
-    ctx.strokeStyle = current ? '#e0c78c' : seen ? 'rgba(216,189,134,0.55)' : 'rgba(180,190,200,0.18)';
+    const g = ctx.createLinearGradient(pnt.x, pnt.y, pnt.x, pnt.y + ch);
+    g.addColorStop(0, seen ? 'rgba(32,44,56,0.92)' : 'rgba(12,16,21,0.72)');
+    g.addColorStop(1, seen ? 'rgba(13,20,28,0.92)' : 'rgba(8,11,15,0.72)');
+    ctx.fillStyle = g;
+    rrect(ctx, pnt.x, pnt.y, cw, ch, 2);
+    ctx.fill();
+    ctx.strokeStyle = current ? '#f0d596' : seen ? 'rgba(216,189,134,0.5)' : 'rgba(170,182,192,0.16)';
     ctx.lineWidth = current ? 2 : 1;
-    ctx.strokeRect(pnt.x + 0.5, pnt.y + 0.5, cw - 1, ch - 1);
-    const label = seen ? game.roomNames[id] : 'UNKNOWN';
-    text(ctx, label, pnt.x + cw / 2, pnt.y + ch / 2 + 5, {
-      size: seen ? 12 : 10, align: 'center',
-      color: current ? '#f2e6c8' : seen ? 'rgba(226,220,206,0.75)' : 'rgba(200,208,216,0.25)',
-      spacing: 1,
+    ctx.stroke();
+    const label = seen ? game.roomNames[id].toUpperCase() : 'UNKNOWN';
+    const words = label.split(' ');
+    const rows = seen && words.length >= 2 ? [words[0], words.slice(1).join(' ')] : [label];
+    rows.slice(0, 2).forEach((row, j) => {
+      text(ctx, row, pnt.x + cw / 2, pnt.y + ch / 2 + (rows.length > 1 ? -3 + j * 13 : 4), {
+        size: seen ? 10 : 9, align: 'center',
+        color: current ? '#fff2d4' : seen ? 'rgba(230,224,212,0.8)' : 'rgba(190,200,208,0.25)',
+        spacing: seen ? 1 : 1.2, display: true, weight: current ? '600' : '500',
+      });
     });
     if (current) {
-      const glow = 0.5 + Math.sin(t * 3) * 0.3;
+      const glow = 0.55 + Math.sin(t * 3) * 0.28;
       ctx.strokeStyle = rgba('#ffe3a8', glow);
       ctx.lineWidth = 1;
-      ctx.strokeRect(pnt.x - 3.5, pnt.y - 3.5, cw + 7, ch + 7);
+      rrect(ctx, pnt.x - 3.5, pnt.y - 3.5, cw + 7, ch + 7, 3);
+      ctx.stroke();
+      diamond(ctx, pnt.x + cw / 2, pnt.y - 12 - Math.sin(t * 3) * 2, 4, rgba('#ffe3a8', 0.9));
     }
     if (seen && ROOM_BOSS[id]) {
-      const bx = pnt.x + cw - 12;
-      const by = pnt.y + 12;
+      const bx = pnt.x + cw - 13;
+      const by = pnt.y + 13;
+      const dead = game.flags[ROOM_BOSS[id]];
+      diamond(ctx, bx, by, 4.5, dead ? 'rgba(150,210,190,0.8)' : 'rgba(230,96,96,0.92)', 'rgba(0,0,0,0.4)');
+    }
+    if (seen && id === game.roomId) {
+      // a small marker for the oath-keeper
+      const rx = pnt.x + Math.min(cw - 14, Math.max(14, ((game.player.x / game.room.w) * cw)));
+      ctx.fillStyle = CYAN;
       ctx.beginPath();
-      ctx.arc(bx, by, 4, 0, TAU);
-      ctx.fillStyle = game.flags[ROOM_BOSS[id]] ? 'rgba(150,200,180,0.7)' : 'rgba(220,90,90,0.9)';
+      ctx.arc(rx, pnt.y + ch - 8, 2.4, 0, TAU);
       ctx.fill();
     }
   }
-  text(ctx, 'Red mark: a guardian still stands.  Lit halls are halls you have walked.', W / 2, y + h - 48, {
-    size: 11, align: 'center', color: 'rgba(200,208,216,0.42)',
-  });
-  text(ctx, 'TAB  /  ESC  to close', W / 2, y + h - 22, { size: 11, align: 'center', color: 'rgba(200,208,216,0.4)', spacing: 2 });
+  // legend
+  const ly = y + h - 62;
+  ctx.fillStyle = 'rgba(216,189,134,0.14)';
+  ctx.fillRect(x + 40, ly - 12, w - 80, 1);
+  diamond(ctx, x + 52, ly + 5, 4, 'rgba(230,96,96,0.9)');
+  text(ctx, 'A guardian still stands', x + 64, ly + 9, { size: 13, color: 'rgba(210,214,218,0.62)' });
+  diamond(ctx, x + 224, ly + 5, 4, 'rgba(150,210,190,0.8)');
+  text(ctx, 'Guardian laid to rest', x + 236, ly + 9, { size: 13, color: 'rgba(210,214,218,0.62)' });
+  ctx.fillStyle = CYAN;
+  ctx.beginPath();
+  ctx.arc(x + 402, ly + 5, 2.8, 0, TAU);
+  ctx.fill();
+  text(ctx, 'Your place in the hall', x + 413, ly + 9, { size: 13, color: 'rgba(210,214,218,0.62)' });
+  text(ctx, 'TAB  /  ESC  to close', W / 2, y + h - 18, { size: 10, align: 'center', color: 'rgba(200,208,216,0.42)', spacing: 1.8 });
   ctx.restore();
 }
 
-const ROOM_BOSS = { hall: 'cairn', root: 'hrimnir' };
-
 export function drawDeath(ctx, game, t) {
-  const a = clamp((game.player.deathT - 0.4) / 0.8, 0, 1);
+  const a = clamp((game.player.deathT - 0.35) / 0.9, 0, 1);
+  if (a <= 0.01) return;
   ctx.save();
-  ctx.globalAlpha = a * 0.82;
-  ctx.fillStyle = '#050508';
+  ctx.fillStyle = `rgba(4,5,8,${a * 0.86})`;
   ctx.fillRect(0, 0, W, H);
   ctx.globalAlpha = a;
-  text(ctx, 'YOU FALL', W / 2, H / 2 - 10, { size: 44, align: 'center', color: '#e7dccb', spacing: 10, weight: '300' });
-  text(ctx, 'The oath does not release you.', W / 2, H / 2 + 28, {
-    size: 15, align: 'center', color: 'rgba(216,189,134,0.75)', italic: true,
+  const g = ctx.createRadialGradient(W / 2, H / 2, 20, W / 2, H / 2, 420);
+  g.addColorStop(0, 'rgba(90,18,24,0.24)');
+  g.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, W, H);
+  text(ctx, 'YOU FALL', W / 2, H / 2 - 8, { size: 46, align: 'center', color: '#ece1d0', spacing: 9, display: true, weight: '500', shadow: 'rgba(0,0,0,0.9)' });
+  ornament(ctx, W / 2, H / 2 + 14, 200, GOLD, 0.6);
+  text(ctx, 'The oath does not release you.', W / 2, H / 2 + 44, {
+    size: 17, align: 'center', color: 'rgba(216,189,134,0.8)', italic: true,
+  });
+  text(ctx, 'The last shrine calls you back.', W / 2, H / 2 + 70, {
+    size: 12, align: 'center', color: 'rgba(200,208,216,0.42)', spacing: 1.6,
   });
   ctx.restore();
 }
 
 export function drawEnding(ctx, game, ending, t, stats) {
   ctx.save();
+  const e = clamp(t / 1.2, 0, 1);
   ctx.fillStyle = '#04060a';
   ctx.fillRect(0, 0, W, H);
-  for (let i = 0; i < 50; i++) {
+  // backdrop gradient and motes
+  const take = ending === 'take';
+  const bg = ctx.createRadialGradient(W / 2, H * 0.36, 30, W / 2, H * 0.45, 540);
+  bg.addColorStop(0, take ? 'rgba(40,86,104,0.5)' : 'rgba(96,58,34,0.46)');
+  bg.addColorStop(0.6, 'rgba(10,14,20,0.3)');
+  bg.addColorStop(1, 'rgba(4,6,10,0)');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, W, H);
+  for (let i = 0; i < 64; i++) {
     const seed = i * 3.71;
-    const x = (hash(seed) * W + t * (4 + hash(seed + 6) * 10)) % W;
-    const y = H - ((t * (8 + hash(seed + 7) * 16) + hash(seed + 8) * H) % H);
-    ctx.fillStyle = rgba(ending === 'take' ? '#a9e8ff' : '#ffc98a', 0.12 + Math.sin(t * 2 + seed) * 0.08);
-    ctx.fillRect(x, y, 1.8, 1.8);
+    const x = (hash(seed) * (W + 40) + t * (5 + hash(seed + 6) * 14)) % (W + 40) - 20;
+    const y = H - ((t * (9 + hash(seed + 7) * 22) + hash(seed + 8) * H) % (H + 20));
+    const a = 0.16 + (Math.sin(t * 2 + seed) * 0.5 + 0.5) * 0.24;
+    ctx.fillStyle = rgba(take ? '#b6ecff' : '#ffcf96', a);
+    const s = 1 + hash(seed + 2) * 2;
+    ctx.beginPath();
+    ctx.arc(x, y + Math.sin(t * 0.7 + seed) * 4, s, 0, TAU);
+    ctx.fill();
   }
-  const y0 = 90;
-  text(ctx, ending === 'take' ? 'THE OATH CARRIED' : 'THE OATH RELEASED', W / 2, y0, {
-    size: 34, align: 'center', color: '#f0e7d6', spacing: 8, weight: '300',
+  ctx.globalAlpha = e;
+  const y0 = 84;
+  text(ctx, 'THE SAGA IS CARVED', W / 2, y0 - 30, { size: 10, align: 'center', color: rgba(GOLD, 0.62), spacing: 4, display: true });
+  text(ctx, take ? 'THE OATH CARRIED' : 'THE OATH RELEASED', W / 2, y0 + 8, {
+    size: 38, align: 'center', color: '#f2e9d8', spacing: 7, display: true, weight: '500', shadow: 'rgba(0,0,0,0.9)',
   });
-  ornament(ctx, W / 2, y0 + 26, 280);
-  const lines = ending === 'take'
+  ornament(ctx, W / 2, y0 + 34, 300);
+  const lines = take
     ? [
         'You take the root into your chest. It does not hurt. It remembers.',
         'The World Tree stops dying because you become the reason it lives:',
@@ -574,18 +1048,33 @@ export function drawEnding(ctx, game, ending, t, stats) {
         'The dead finally rest. The living find new ground. The hall finds a new silence.',
         'You were the last oath. Now you are only a story the snow tells.',
       ];
+  let ly = 190;
+  ctx.font = `italic 500 19px ${BODY_FONT}`;
   lines.forEach((ln, i) => {
-    const row = wrapText(ctx, ln, 700, 17);
+    const row = wrapText(ctx, ln, 720, 19);
     row.forEach((line, j) => {
-      text(ctx, line, W / 2, 210 + i * 44 + j * 24, {
-        size: 17, align: 'center', color: 'rgba(232,226,212,0.88)', italic: true,
+      text(ctx, line, W / 2, ly + i * 33 + j * 25, {
+        size: 19, align: 'center', color: 'rgba(235,229,216,0.9)', italic: true,
       });
     });
   });
-  text(ctx, `Time ${stats.time}   ·   Deaths ${stats.deaths}   ·   Shards ${stats.shards}   ·   Hearts ${stats.hearts}`, W / 2, H - 96, {
-    size: 13, align: 'center', color: 'rgba(216,189,134,0.7)', spacing: 1,
+  // stats strip
+  const sy = H - 126;
+  ctx.fillStyle = 'rgba(8,12,18,0.66)';
+  rrect(ctx, W / 2 - 300, sy, 600, 54, 3);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(216,189,134,0.28)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  const cells = [['TIME', stats.time], ['FALLS', String(stats.deaths)], ['SHARDS', String(stats.shards)], ['HEARTS', String(stats.hearts)], ['STUDY', `${stats.study ?? 0}/${totalStudyEntries()}`]];
+  cells.forEach(([label, val], i) => {
+    const cx = W / 2 - 250 + i * 122;
+    text(ctx, label, cx, sy + 20, { size: 8, align: 'center', color: 'rgba(160,185,200,0.55)', spacing: 1.8, display: true });
+    text(ctx, val, cx, sy + 42, { size: 17, align: 'center', color: '#f0e8d8', display: true, weight: '500' });
   });
-  text(ctx, 'ENTER  return to the shore', W / 2, H - 54, { size: 12, align: 'center', color: 'rgba(200,208,216,0.45)', spacing: 2 });
+  text(ctx, 'ENTER  return to the shore', W / 2, H - 44, {
+    size: 11, align: 'center', color: 'rgba(200,208,216,0.46)', spacing: 2.2,
+  });
   ctx.restore();
 }
 
@@ -593,27 +1082,64 @@ export function drawChoice(ctx, t, sel) {
   ctx.save();
   ctx.fillStyle = 'rgba(4,6,10,0.9)';
   ctx.fillRect(0, 0, W, H);
-  text(ctx, 'THE ROOT IS OPEN', W / 2, 150, { size: 34, align: 'center', color: '#f0e7d6', spacing: 8, weight: '300' });
-  ornament(ctx, W / 2, 176, 260);
-  text(ctx, 'The World Tree is dying. Whatever you do now, it will remember.', W / 2, 216, {
-    size: 16, align: 'center', color: 'rgba(226,220,206,0.8)', italic: true,
+  const g = ctx.createRadialGradient(W / 2, H / 2, 30, W / 2, H / 2, 560);
+  g.addColorStop(0, 'rgba(30,86,104,0.32)');
+  g.addColorStop(0.5, 'rgba(62,28,52,0.14)');
+  g.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, W, H);
+  // roots framing the choice
+  ctx.save();
+  ctx.strokeStyle = 'rgba(126,160,180,0.18)';
+  ctx.lineCap = 'round';
+  for (let i = 0; i < 7; i++) {
+    const sx = i * 160 - 30;
+    ctx.lineWidth = 7 - (i % 3) * 2;
+    ctx.beginPath();
+    ctx.moveTo(sx, H + 10);
+    ctx.bezierCurveTo(sx + 30, H - 120, sx + 90 + Math.sin(t * 0.4 + i) * 8, 80 + i * 20, sx + 150, -20);
+    ctx.stroke();
+  }
+  ctx.restore();
+  const pulse = 0.75 + Math.sin(t * 2) * 0.2;
+  diamond(ctx, W / 2, 110, 7, rgba(CYAN, pulse), '#f0fdff');
+  text(ctx, 'THE ROOT IS OPEN', W / 2, 168, { size: 36, align: 'center', color: '#f2e9d8', spacing: 7, display: true, weight: '500', shadow: 'rgba(0,0,0,0.9)' });
+  ornament(ctx, W / 2, 192, 280);
+  text(ctx, 'The World Tree is dying. Whatever you do now, it will remember.', W / 2, 230, {
+    size: 18, align: 'center', color: 'rgba(230,224,212,0.84)', italic: true,
   });
   const opts = [
     ['TAKE THE ROOT INTO YOURSELF', 'The tree lives. You become its heart.'],
     ['LET THE TREE FALL', 'The realms end. The dead rest.'],
   ];
   opts.forEach(([label, sub], i) => {
-    const y = 300 + i * 92;
+    const y = 318 + i * 96;
     const selected = sel === i;
     if (selected) {
-      ctx.fillStyle = 'rgba(216,189,134,0.08)';
-      ctx.fillRect(W / 2 - 290, y - 34, 580, 74);
-      ctx.strokeStyle = rgba('#d8bd86', 0.45);
+      const bg = ctx.createLinearGradient(W / 2 - 300, 0, W / 2 + 300, 0);
+      bg.addColorStop(0, 'rgba(216,189,134,0)');
+      bg.addColorStop(0.5, 'rgba(216,189,134,0.12)');
+      bg.addColorStop(1, 'rgba(216,189,134,0)');
+      ctx.fillStyle = bg;
+      rrect(ctx, W / 2 - 300, y - 36, 600, 76, 3);
+      ctx.fill();
+      ctx.strokeStyle = rgba(GOLD, 0.5 + Math.sin(t * 3) * 0.2);
       ctx.lineWidth = 1;
-      ctx.strokeRect(W / 2 - 290.5, y - 34.5, 581, 75);
+      rrect(ctx, W / 2 - 300, y - 36, 600, 76, 3);
+      ctx.stroke();
+      diamond(ctx, W / 2 - 278, y, 4, rgba(GOLD, 0.9));
+      diamond(ctx, W / 2 + 278, y, 4, rgba(GOLD, 0.9));
     }
-    text(ctx, label, W / 2, y, { size: 20, align: 'center', color: selected ? BONE : DIM, spacing: 3 });
-    text(ctx, sub, W / 2, y + 24, { size: 13, align: 'center', color: selected ? 'rgba(216,189,134,0.85)' : 'rgba(150,158,166,0.6)', italic: true });
+    text(ctx, label, W / 2, y, {
+      size: 21, align: 'center', color: selected ? BONE : 'rgba(160,170,178,0.7)', spacing: 3, display: true,
+      weight: selected ? '600' : '500',
+    });
+    text(ctx, sub, W / 2, y + 25, {
+      size: 16, align: 'center', color: selected ? 'rgba(216,189,134,0.9)' : 'rgba(150,158,166,0.55)', italic: true,
+    });
+  });
+  text(ctx, '↑ ↓  weigh your choice     ENTER  decide', W / 2, H - 42, {
+    size: 10, align: 'center', color: 'rgba(200,208,216,0.42)', spacing: 2,
   });
   ctx.restore();
 }

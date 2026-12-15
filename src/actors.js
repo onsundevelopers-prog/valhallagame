@@ -140,7 +140,7 @@ function drawShieldBack(ctx, x, y, a = -0.3) {
 
 function drawCloak(ctx, sway, lift, lean, state) {
   const top = -46;
-  const blow = state === 'dash' ? 26 : state === 'run' ? 18 : state === 'jump' || state === 'fall' ? 20 : 10;
+  const blow = state === 'dash' || state === 'sprint' ? 27 : state === 'run' ? 18 : state === 'walk' ? 12 : state === 'jump' || state === 'fall' ? 20 : 10;
   const b = blow + Math.sin(sway) * 4;
   ctx.beginPath();
   ctx.moveTo(6, top + 2);
@@ -326,6 +326,24 @@ function poseFor(o) {
       pose.elF = 0.55;
       break;
     }
+    case 'walk': {
+      const ph = runP;
+      pose.lean = 0.055;
+      pose.bodyY = -Math.abs(Math.sin(ph * 2)) * 0.9;
+      pose.hipF = Math.sin(ph) * 0.46;
+      pose.kneeF = 0.16 + Math.max(0, -Math.sin(ph)) * 0.6;
+      pose.hipB = Math.sin(ph + Math.PI) * 0.46;
+      pose.kneeB = 0.16 + Math.max(0, -Math.sin(ph + Math.PI)) * 0.6;
+      pose.shF = -Math.sin(ph) * 0.28 + 0.14;
+      pose.elF = 0.55;
+      pose.shB = Math.sin(ph) * 0.3;
+      pose.elB = 0.5;
+      pose.axe = 1.02 + Math.sin(ph) * 0.04;
+      pose.sway = t * 2.2;
+      pose.lift = 2 + Math.sin(ph * 2) * 1.1;
+      pose.headTilt = Math.sin(ph) * 0.015;
+      break;
+    }
     case 'run': {
       const ph = runP;
       pose.lean = 0.16;
@@ -341,6 +359,24 @@ function poseFor(o) {
       pose.axe = 1.35;
       pose.sway = t * 4;
       pose.lift = 6 + Math.sin(ph * 2) * 2;
+      break;
+    }
+    case 'sprint': {
+      const ph = runP;
+      pose.lean = 0.28;
+      pose.bodyY = -Math.abs(Math.sin(ph * 2)) * 2.5;
+      pose.hipF = Math.sin(ph) * 1.12;
+      pose.kneeF = 0.28 + Math.max(0, -Math.sin(ph)) * 1.38;
+      pose.hipB = Math.sin(ph + Math.PI) * 1.12;
+      pose.kneeB = 0.28 + Math.max(0, -Math.sin(ph + Math.PI)) * 1.38;
+      pose.shF = -Math.sin(ph) * 0.88 - 0.16;
+      pose.elF = 0.72;
+      pose.shB = Math.sin(ph) * 0.9;
+      pose.elB = 0.72;
+      pose.axe = 1.68;
+      pose.sway = t * 6;
+      pose.lift = 12 + Math.sin(ph * 2) * 3;
+      pose.headTilt = -0.04 + Math.sin(ph * 2) * 0.02;
       break;
     }
     case 'jump': {

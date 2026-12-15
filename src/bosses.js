@@ -250,7 +250,7 @@ export class Boss {
             y: this.y - 60, w: 520, h: 66,
           };
           const pb = boxOf(p);
-          if (pb.x < box.x + box.w && pb.x + pb.w > box.x && pb.y + pb.h > box.y) {
+          if (pb.x < box.x + box.w && pb.x + pb.w > box.x && pb.y + pb.h > box.y && pb.y < box.y + box.h) {
             p.hurt(2, this.x, game);
             this.hitDone = true;
           }
@@ -281,7 +281,7 @@ export class Boss {
           this.shakeT = 1;
           for (let i = 0; i < 5; i++) {
             const x = p.x + (i - 2) * 70 + rand(-20, 20);
-            game.debris(x, game.room.solids[0].y + 20, 1.2 + i * 0.15);
+            game.debris(x, 24, 1.2 + i * 0.15, this.y);
           }
           Audio.play('bossRoar');
           this.hitDone = true;
@@ -302,7 +302,7 @@ export class Boss {
         if (!this.hitDone) {
           this.shakeT = 1;
           for (let i = 0; i < 7; i++) {
-            game.rupture(p.x + (i - 3) * 74, this.y - 40, 2, 0.15 * Math.abs(i - 3));
+            game.rupture(p.x + (i - 3) * 74, this.y, 2, 0.15 * Math.abs(i - 3));
           }
           Audio.play('slam');
           this.hitDone = true;
@@ -335,7 +335,7 @@ export class Boss {
     }
     const pb = boxOf(game.player);
     const box = { x: this.x - 90, y: this.y - 40, w: 180, h: 44 };
-    if (pb.x < box.x + box.w && pb.x + pb.w > box.x && pb.y + pb.h > box.y) {
+    if (pb.x < box.x + box.w && pb.x + pb.w > box.x && pb.y + pb.h > box.y && pb.y < box.y + box.h) {
       game.player.hurt(2, this.x, game);
     }
   }
@@ -364,8 +364,13 @@ export class Boss {
 
   draw(ctx) {
     if (this.dead && this.deathT > 3.2) return;
+    ctx.save();
+    if (this.flash > 0.02 && !this.dead) {
+      ctx.filter = `brightness(${1 + this.flash * 1.15}) saturate(${1 - this.flash * 0.35})`;
+    }
     if (this.type === 'cairn') this.drawCairn(ctx);
     else this.drawHrimnir(ctx);
+    ctx.restore();
   }
 
   drawCairn(ctx) {

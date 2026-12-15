@@ -9,6 +9,7 @@ import { Audio } from './audio.js';
 const GRAV = 2100;
 const MAX_FALL = 920;
 const RUN = 218;
+const SPRINT = 266;
 const ACCEL = 2000;
 const AIR_ACCEL = 1300;
 const FRICTION = 2400;
@@ -73,6 +74,9 @@ export class Player {
     this.safeY = y;
     this.dashTrail = [];
     this.stepT = 0;
+    this.sprintDir = 0;
+    this.lastTapDir = 0;
+    this.lastTapT = -10;
     this.axes = AXE_MAX;
     this.axeMax = AXE_MAX;
     this.axeRecharge = 0;
@@ -113,7 +117,6 @@ export class Player {
 
     // --- horizontal intent
     const move = inp.axisX();
-    const canControl = !this.atk || this.atk === 'air';
     const attacking = this.atk && this.atk !== 'air';
 
     if (this.healT > 0) {
@@ -121,7 +124,8 @@ export class Player {
       this.vx = approach(this.vx, 0, FRICTION * dt);
       if (!this.healed && this.healT < 0.42) {
         this.healed = true;
-        this.hp = Math.min(this.hpMax, this.hp + 2);
+        const mend = game.studyBonuses?.heal ?? 2;
+        this.hp = Math.min(this.hpMax, this.hp + mend);
         this.mead -= 1;
         game.onHeal();
       }
@@ -129,17 +133,28 @@ export class Player {
     } else {
       if (move !== 0) {
         this.facing = move;
+        // Double-tap a direction on the ground to break into a long stride.
+        const tapped = (move > 0 && inp.justPressed('right')) || (move < 0 && inp.justPressed('left'));
+        if (tapped) {
+          if (this.onGround && this.lastTapDir === move && this.animT - this.lastTapT < 0.3) this.sprintDir = move;
+          this.lastTapDir = move;
+          this.lastTapT = this.animT;
+        }
+        if (this.sprintDir !== 0 && this.sprintDir !== move) this.sprintDir = 0;
+        const sprinting = this.sprintDir === move && this.onGround;
+        const max = sprinting ? SPRINT : RUN;
         const control = attacking ? 0.22 : 1;
         const accel = (this.onGround ? ACCEL : AIR_ACCEL) * control;
-        this.vx = approach(this.vx, move * RUN * (attacking ? 0.55 : 1), accel * dt);
+        this.vx = approach(this.vx, move * max * (attacking ? 0.55 : 1), accel * dt);
         if (this.onGround && !attacking) {
-          this.stepT += dt;
+          this.stepT += dt * (sprinting ? 1.35 : 1);
           if (this.stepT > 0.28) {
             this.stepT = 0;
             game.footstep(this);
           }
         }
       } else {
+        this.sprintDir = 0;
         this.vx = approach(this.vx, 0, (this.onGround ? FRICTION : FRICTION * 0.35) * dt);
       }
     }
@@ -203,7 +218,7 @@ export class Player {
       this.axeRecharge -= dt;
       if (this.axeRecharge <= 0) {
         this.axes += 1;
-        this.axeRecharge = this.axes < this.axeMax ? AXE_RECHARGE : 0;
+        this.axeRecharge = this.axes < this.axeMax ? AXE_RECHARGE * (game.studyBonuses?.axeRechargeMul ?? 1) : 0;
       }
     }
     this.updateAxe(dt, game);
@@ -230,11 +245,7 @@ export class Player {
     }
 
     // --- gravity
-    if (this.healT <= 0) {
-      this.vy = Math.min(this.vy + GRAV * dt, MAX_FALL);
-    } else {
-      this.vy = Math.min(this.vy + GRAV * dt, MAX_FALL);
-    }
+    this.vy = Math.min(this.vy + GRAV * dt, MAX_FALL);
 
     const wasAir = !this.onGround;
     const r = moveEntity(this, dt, game.room, game.gates);
@@ -263,7 +274,7 @@ export class Player {
 
   throwAxe(game) {
     this.axes -= 1;
-    this.axeRecharge = AXE_RECHARGE;
+    this.axeRecharge = AXE_RECHARGE * (game.studyBonuses?.axeRechargeMul ?? 1);
     this.axe = {
       x: this.x + this.facing * 12,
       y: this.y - 26,
@@ -305,7 +316,7 @@ export class Player {
       a.y += (dy / d) * sp * dt;
       if (d < 24) {
         this.axe = null;
-        this.axeRecharge = AXE_RECHARGE * 0.6;
+        this.axeRecharge = AXE_RECHARGE * 0.6 * (game.studyBonuses?.axeRechargeMul ?? 1);
         Audio.play('axeCatch');
         return;
       }
@@ -316,7 +327,7 @@ export class Player {
 
   startDash(game) {
     this.dashT = DASH_TIME;
-    this.dashCd = DASH_CD;
+    this.dashCd = DASH_CD * (game.studyBonuses?.dashCdMul ?? 1);
     this.iframes = Math.max(this.iframes, DASH_TIME + 0.06);
     if (!this.onGround) this.airDash = false;
     this.atk = null;
@@ -334,7 +345,7 @@ export class Player {
     this.x += this.vx * dt;
     // simple wall stop
     const box = this.box();
-    for (const r of game.room.solids) {
+    for (const r of game.room.solids.concat(game.gates)) {
       if (r.kind === 'ledge') continue;
       if (
         box.x < r.x + r.w && box.x + box.w > r.x &&
@@ -388,8 +399,12 @@ export class Player {
       this.state = 'land';
     } else if (!this.onGround) {
       this.state = this.vy < -40 ? 'jump' : 'fall';
-    } else if (Math.abs(this.vx) > 24) {
+    } else if (Math.abs(this.vx) > SPRINT - 12) {
+      this.state = 'sprint';
+    } else if (Math.abs(this.vx) > 168) {
       this.state = 'run';
+    } else if (Math.abs(this.vx) > 24) {
+      this.state = 'walk';
     } else {
       this.state = 'idle';
     }

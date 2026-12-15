@@ -428,15 +428,20 @@ window.__bot = {
       if (now - this.titleT > 900) this.titleT = null;
       return;
     }
-    if (mode === 'prologue') {
+    if (mode === 'cutscene') {
       this.lr(0);
-      if (!this.proT) { this.proT = now; this.note('prologue'); }
-      if (now - this.proT > 1200 && now - this.proT < 1400) this.tap(this.codes.confirm, 80);
-      if (now - this.proT > 1500) this.proT = null;
+      if (!this.cutT) {
+        this.cutT = now;
+        const kind = G.cinematics && G.cinematics.cur ? G.cinematics.cur.kind : '?';
+        this.note('cutscene ' + kind);
+      }
+      if (now - this.cutT > 780 && now - this.cutT < 960) this.tap(this.codes.confirm, 80);
+      if (now - this.cutT > 1200) this.cutT = null;
       return;
     }
     if (mode === 'choice') {
       this.lr(0);
+      this.cutT = null;
       if (!this.choiceT) { this.choiceT = now; this.note('choice'); }
       if (now - this.choiceT > 1400 && now - this.choiceT < 1560) this.tap(this.codes.confirm, 80);
       return;

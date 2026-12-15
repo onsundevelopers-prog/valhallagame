@@ -8,6 +8,7 @@ const NOTE = (m) => 440 * Math.pow(2, (m - 69) / 12);
 const MASTER_LEVEL = 0.9;
 const MUSIC_LEVEL = 1.5;
 const SFX_LEVEL = 1.9;
+const AMBIENCE_LEVEL = 1.25;
 const MOOD_LEVEL = { explore: 1, boss: 1.12, title: 0.92, ending: 1, none: 0.5 };
 
 export class AudioEngine {
@@ -31,6 +32,38 @@ export class AudioEngine {
     this.drone = null;
     this.intensity = 0;
     this.lastAmbient = 0;
+    this.ambienceBus = null;
+    this.ambience = null;
+    this.ambRegion = 'strand';
+    this.nextAmbientEvent = 0;
+    // User-facing mix, persisted by the settings screen.
+    this.volumes = { master: 1, music: 0.8, ambience: 0.8, sfx: 0.85 };
+  }
+
+  applyVolumes(immediate = false) {
+    if (!this.ctx) return;
+    const t = this.now;
+    const set = (param, target) => {
+      param.cancelScheduledValues(t);
+      if (immediate) param.setValueAtTime(target, t);
+      else param.setTargetAtTime(target, t, 0.06);
+    };
+    const muted = this.muted;
+    const v = this.volumes;
+    if (this.master) set(this.master.gain, muted ? 0 : MASTER_LEVEL * v.master);
+    if (this.musicBus) set(this.musicBus.gain, muted ? 0 : MUSIC_LEVEL * (MOOD_LEVEL[this.mood] ?? 1) * v.music);
+    if (this.ambienceBus) set(this.ambienceBus.gain, muted ? 0 : AMBIENCE_LEVEL * v.ambience);
+    if (this.sfxBus) set(this.sfxBus.gain, muted ? 0 : SFX_LEVEL * v.sfx);
+  }
+
+  setVolumes(partial = {}) {
+    for (const key of ['master', 'music', 'ambience', 'sfx']) {
+      if (typeof partial[key] === 'number') {
+        this.volumes[key] = Math.min(1, Math.max(0, partial[key]));
+      }
+    }
+    this.applyVolumes();
+    return { ...this.volumes };
   }
 
   init() {
@@ -46,7 +79,7 @@ export class AudioEngine {
     this.ctx = ctx;
 
     const master = ctx.createGain();
-    master.gain.value = this.muted ? 0 : MASTER_LEVEL;
+    master.gain.value = this.muted ? 0 : MASTER_LEVEL * this.volumes.master;
     const comp = ctx.createDynamicsCompressor();
     comp.threshold.value = -9;
     comp.knee.value = 6;
@@ -58,12 +91,16 @@ export class AudioEngine {
     this.master = master;
 
     this.musicBus = ctx.createGain();
-    this.musicBus.gain.value = MUSIC_LEVEL;
+    this.musicBus.gain.value = MUSIC_LEVEL * this.volumes.music;
     this.musicBus.connect(master);
 
     this.sfxBus = ctx.createGain();
-    this.sfxBus.gain.value = SFX_LEVEL;
+    this.sfxBus.gain.value = SFX_LEVEL * this.volumes.sfx;
     this.sfxBus.connect(master);
+
+    this.ambienceBus = ctx.createGain();
+    this.ambienceBus.gain.value = AMBIENCE_LEVEL * this.volumes.ambience;
+    this.ambienceBus.connect(master);
 
     // A long hand-made impulse response gives the burials and halls their space.
     const conv = ctx.createConvolver();
@@ -83,6 +120,7 @@ export class AudioEngine {
 
     this.ready = true;
     this.startDrone();
+    this.startAmbience();
     if (ctx.state === 'suspended') ctx.resume();
     return true;
   }
@@ -108,13 +146,47 @@ export class AudioEngine {
 
   setMuted(m) {
     this.muted = m;
-    if (this.master) {
-      this.master.gain.cancelScheduledValues(this.now);
-      this.master.gain.setTargetAtTime(m ? 0 : MASTER_LEVEL, this.now, 0.08);
-    }
-    if (this.musicBus) {
-      const lvl = MUSIC_LEVEL * (MOOD_LEVEL[this.mood] ?? 1);
-      this.musicBus.gain.setTargetAtTime(m ? 0 : lvl, this.now, 0.1);
+    this.applyVolumes();
+  }
+
+  startAmbience() {
+    if (!this.ctx || this.ambience) return;
+    const ctx = this.ctx;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuf;
+    src.loop = true;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.value = 460;
+    filter.Q.value = 0.55;
+    const gain = ctx.createGain();
+    gain.gain.value = 0.0001;
+    gain.gain.setTargetAtTime(0.1, ctx.currentTime, 2.4);
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.ambienceBus);
+    src.start(0, 0.37);
+    this.ambience = { src, filter, gain };
+    this.setAmbience(this.ambRegion);
+  }
+
+  setAmbience(region) {
+    const table = {
+      strand: { freq: 480, q: 0.5, gain: 0.11 },
+      pass: { freq: 640, q: 0.8, gain: 0.12 },
+      barrow: { freq: 210, q: 0.7, gain: 0.08 },
+      fen: { freq: 340, q: 1.2, gain: 0.12 },
+      hall: { freq: 170, q: 0.45, gain: 0.085 },
+      stair: { freq: 760, q: 0.95, gain: 0.13 },
+      root: { freq: 130, q: 0.75, gain: 0.13 },
+    };
+    const t = table[region] || table.strand;
+    this.ambRegion = region;
+    if (this.ambience) {
+      const now = this.now;
+      this.ambience.filter.frequency.setTargetAtTime(t.freq, now, 1.8);
+      this.ambience.filter.Q.setTargetAtTime(t.q, now, 1.8);
+      this.ambience.gain.gain.setTargetAtTime(t.gain, now, 2.0);
     }
   }
 
@@ -198,7 +270,7 @@ export class AudioEngine {
     this.step = 0;
     this.nextTime = this.now + 0.15;
     if (this.musicBus) {
-      const target = MUSIC_LEVEL * (MOOD_LEVEL[mood] ?? 1);
+      const target = this.muted ? 0 : MUSIC_LEVEL * (MOOD_LEVEL[mood] ?? 1) * this.volumes.music;
       this.musicBus.gain.setTargetAtTime(target, this.now, 0.6);
     }
   }
@@ -218,7 +290,52 @@ export class AudioEngine {
     // Rare ambient colour: a raven, a crack of ice, a distant horn.
     if (t - this.lastAmbient > 14 + Math.random() * 22) {
       this.lastAmbient = t;
-      if (this.mood !== 'boss') this.ambientOneShot();
+      if (this.mood !== 'boss') this.ambientOneShot(t);
+    }
+    if (t > this.nextAmbientEvent) {
+      this.nextAmbientEvent = t + 4.5 + Math.random() * 9;
+      this.ambientEvent(t);
+    }
+  }
+
+  // Low, local colour for each region: wind, drips, fire crackle, root pulse.
+  ambientEvent(t) {
+    if (!this.ctx) return;
+    const bus = this.ambienceBus;
+    const r = Math.random();
+    switch (this.ambRegion) {
+      case 'strand':
+        if (r < 0.55) this.noise(2.8, 'bandpass', 420 + Math.random() * 160, 0.6, 0.075, 230, t, bus);
+        else this.blip(980 + Math.random() * 240, 'sawtooth', 0.16, 0.022, 520, true, bus, t + 0.12);
+        break;
+      case 'pass':
+        this.noise(2.2, 'bandpass', 620, 0.8, 0.07, 300, t, bus);
+        if (r < 0.35) this.noise(0.12, 'highpass', 2200, 1, 0.035, 1100, t + 1.2, bus);
+        break;
+      case 'barrow':
+        if (r < 0.6) this.blip(1180 + Math.random() * 260, 'sine', 0.28, 0.035, 720, true, bus, t + 0.2);
+        else this.noise(3.2, 'lowpass', 260, 0.8, 0.06, 150, t, bus);
+        break;
+      case 'fen':
+        if (r < 0.5) this.blip(210 + Math.random() * 90, 'sine', 0.22, 0.04, 520, true, bus, t + 0.1);
+        else this.noise(3.0, 'bandpass', 360, 1.4, 0.07, 260, t, bus);
+        break;
+      case 'hall':
+        if (r < 0.65) {
+          for (let i = 0; i < 3; i++) this.noise(0.04, 'bandpass', 1700 + Math.random() * 900, 3, 0.05, null, t + i * 0.11, bus);
+        } else this.noise(3.0, 'lowpass', 190, 0.6, 0.06, 120, t, bus);
+        break;
+      case 'stair':
+        this.noise(2.6, 'bandpass', 760 + Math.random() * 200, 1.1, 0.065, 420, t, bus);
+        if (r < 0.28) this.blip(190, 'sine', 1.5, 0.035, 130, true, bus, t + 0.8);
+        break;
+      case 'root':
+        this.blip(54, 'sine', 0.42, 0.11, 32, false, bus, t);
+        this.blip(46, 'sine', 0.5, 0.075, 28, false, bus, t + 0.34);
+        if (r < 0.4) this.noise(1.6, 'bandpass', 320, 1.5, 0.05, 180, t + 0.8, bus);
+        break;
+      default:
+        break;
     }
   }
 
@@ -251,16 +368,18 @@ export class AudioEngine {
     }
   }
 
-  ambientOneShot() {
+  ambientOneShot(t = this.now) {
+    if (!this.ctx) return;
+    const bus = this.ambienceBus;
     const r = Math.random();
     if (r < 0.4) {
-      // distant raven
-      this.blip(900 + Math.random() * 300, 'sawtooth', 0.18, 0.03, 380);
-      setTimeout(() => this.blip(820, 'sawtooth', 0.12, 0.02, 420), 190);
+      // distant raven, two calls
+      this.blip(900 + Math.random() * 300, 'sawtooth', 0.18, 0.03, 380, true, bus, t + 0.05);
+      this.blip(820, 'sawtooth', 0.12, 0.02, 420, true, bus, t + 0.28);
     } else if (r < 0.7) {
-      this.noise(0.5, 'bandpass', 500, 2, 0.03, 240);
+      this.noise(0.5, 'bandpass', 500, 2, 0.03, 240, t + 0.05, bus);
     } else {
-      this.blip(this.rootNote - 12, 'sine', 1.6, 0.05, this.rootNote - 19, true);
+      this.blip(this.rootNote - 12, 'sine', 1.6, 0.05, this.rootNote - 19, true, bus, t + 0.05);
     }
   }
 
@@ -342,7 +461,7 @@ export class AudioEngine {
   }
 
   snare(t) {
-    this.noise(0.16, 'highpass', 1200, 0.8, 0.08, 900, t);
+    this.noise(0.16, 'highpass', 1200, 0.8, 0.08, 900, t, this.musicBus);
     const ctx = this.ctx;
     if (!ctx) return;
     const o = ctx.createOscillator();
@@ -387,10 +506,10 @@ export class AudioEngine {
 
   // ---- sound effects -----------------------------------------------------
 
-  blip(freq, type = 'sine', dur = 0.12, gain = 0.2, slideTo = null, wet = false) {
+  blip(freq, type = 'sine', dur = 0.12, gain = 0.2, slideTo = null, wet = false, bus = null, at = null) {
     if (!this.ctx || this.muted) return;
     const ctx = this.ctx;
-    const t = ctx.currentTime;
+    const t = at ?? ctx.currentTime;
     const o = ctx.createOscillator();
     o.type = type;
     o.frequency.setValueAtTime(freq, t);
@@ -400,10 +519,10 @@ export class AudioEngine {
     g.gain.exponentialRampToValueAtTime(gain, t + 0.008);
     g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
     o.connect(g);
-    g.connect(this.sfxBus);
+    g.connect(bus || this.sfxBus);
     if (wet) {
       const s = ctx.createGain();
-      s.gain.value = 0.5;
+      s.gain.value = 0.42;
       g.connect(s);
       s.connect(this.verbIn);
     }
@@ -411,7 +530,7 @@ export class AudioEngine {
     o.stop(t + dur + 0.02);
   }
 
-  noise(dur, type, freq, q, gain, sweepTo = null, at = null) {
+  noise(dur, type, freq, q, gain, sweepTo = null, at = null, bus = null) {
     if (!this.ctx || this.muted) return;
     const ctx = this.ctx;
     const t = at ?? ctx.currentTime;
@@ -429,7 +548,7 @@ export class AudioEngine {
     g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
     src.connect(f);
     f.connect(g);
-    g.connect(this.sfxBus);
+    g.connect(bus || this.sfxBus);
     src.start(t, Math.random());
     src.stop(t + dur + 0.05);
   }
@@ -528,6 +647,28 @@ export class AudioEngine {
       case 'sting':
         this.noise(0.9, 'bandpass', 900, 1, 0.12, 200);
         this.blip(110, 'sawtooth', 0.9, 0.1, 55, true);
+        break;
+      case 'step':
+        this.noise(0.075, 'lowpass', 520 + Math.random() * 180, 0.9, 0.055, 190);
+        break;
+      case 'study':
+        [0, 5, 9, 12].forEach((n, i) => setTimeout(() => this.blip(NOTE(67 + n), 'triangle', 0.65, 0.065, null, true), i * 85));
+        this.noise(0.7, 'bandpass', 900, 1.8, 0.035, 1800);
+        break;
+      case 'talk':
+        this.blip(520 + Math.random() * 140, 'triangle', 0.045, 0.022, 600 + Math.random() * 80);
+        break;
+      case 'splash':
+        this.noise(0.34, 'bandpass', 900, 0.8, 0.14, 260);
+        this.blip(220, 'sine', 0.2, 0.06, 80);
+        break;
+      case 'gate':
+        this.noise(0.6, 'lowpass', 420, 1.1, 0.16, 90);
+        this.blip(96, 'sawtooth', 0.5, 0.07, 58, true);
+        break;
+      case 'wake':
+        this.noise(1.3, 'bandpass', 260, 0.7, 0.12, 900);
+        this.blip(70, 'sawtooth', 1.4, 0.12, 96, true);
         break;
     }
   }
